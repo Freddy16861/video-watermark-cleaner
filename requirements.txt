@@ -1,0 +1,8 @@
+opencv-python>=4.10
+numpy>=1.26
+tqdm>=4.66
+fastapi>=0.111
+uvicorn[standard]>=0.30
+python-multipart>=0.0.9
+aiofiles>=23.2
+simple-lama-inpainting>=1.2  # optional: required for LaMa backend
