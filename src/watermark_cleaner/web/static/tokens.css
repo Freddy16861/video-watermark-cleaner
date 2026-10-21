@@ -1,0 +1,67 @@
+/* Freddy 工具界面设计令牌：浅色为基准，深色跟随系统或 data-theme。
+   使用方式：页面最先引入本文件；所有颜色、圆角、阴影只通过变量取值，不写死色值。 */
+:root{
+  color-scheme:light;
+  /* 底色与面 */
+  --bg:#f5f5f0;          /* 页面底（暖纸白）。工作台风格可换 #f4f6f8（冷灰白） */
+  --surface:#ffffff;     /* 卡片、弹窗 */
+  --input:#f7f8f4;       /* 输入框、分段控件底 */
+  /* 文字与线 */
+  --text:#202a27;        /* 主文字（偏绿的墨色，不用纯黑） */
+  --muted:#707a74;       /* 次要文字 */
+  --line:#dfe5de;        /* 分割线、边框 */
+  /* 主色：墨绿。只用一个强调色 */
+  --accent:#206747;
+  --accent-hover:#1b5a3d;
+  --accent-soft:#e9f2e8;
+  --on-accent:#ffffff;   /* 主色按钮上的文字 */
+  /* 语义色：只表达状态，不当装饰 */
+  --ok:#218264; --warn:#916114; --error:#a33131; --info:#2563a8;
+  --ok-soft:#e5f3ec; --warn-soft:#fdf2d8; --error-soft:#fde7e1; --info-soft:#e6f0fb;
+  /* 工作台侧栏（仅侧栏+面板式界面使用） */
+  --side-bg:#172e2b; --side-text:#a5b9b3; --side-active:#2e5148; --side-active-text:#f2fff9;
+  /* 形状与层次 */
+  --r-sm:7px; --r-md:10px; --r-lg:14px; --r-xl:18px;
+  --shadow:0 12px 40px #243c3010;
+  --focus:2px solid var(--accent);
+  /* 字体 */
+  --font:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei","Noto Sans SC",sans-serif;
+  --mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Consolas,monospace;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    color-scheme:dark;
+    --bg:#111816; --surface:#1a2420; --input:#151e19;
+    --text:#e9eee8; --muted:#a2b2a5; --line:#34423a;
+    --accent:#9ad7ad; --accent-hover:#b0e3c0; --accent-soft:#2b4334; --on-accent:#10231a;
+    --ok:#7fe0b0; --warn:#f0c674; --error:#ffb4ab; --info:#8fb8ee;
+    --ok-soft:#1f3a2e; --warn-soft:#3a3118; --error-soft:#3d2220; --info-soft:#1d2d44;
+    --side-bg:#0e1917; --side-text:#93aaa1; --side-active:#24413a; --side-active-text:#e9f6f0;
+    --shadow:0 12px 40px #0004;
+  }
+}
+:root[data-theme="dark"]{
+  color-scheme:dark;
+  --bg:#111816; --surface:#1a2420; --input:#151e19;
+  --text:#e9eee8; --muted:#a2b2a5; --line:#34423a;
+  --accent:#9ad7ad; --accent-hover:#b0e3c0; --accent-soft:#2b4334; --on-accent:#10231a;
+  --ok:#7fe0b0; --warn:#f0c674; --error:#ffb4ab; --info:#8fb8ee;
+  --ok-soft:#1f3a2e; --warn-soft:#3a3118; --error-soft:#3d2220; --info-soft:#1d2d44;
+  --side-bg:#0e1917; --side-text:#93aaa1; --side-active:#24413a; --side-active-text:#e9f6f0;
+  --shadow:0 12px 40px #0004;
+}
+/* 布局 B（freddeliver 侧栏工作台）：在 <html data-layout="workbench"> 上启用，只覆盖与 A 不同的变量。 */
+:root[data-layout="workbench"]{
+  --bg:#f4f6f8; --input:#fbfcfd; --text:#1f303b; --muted:#71808c; --line:#e3e9ed;
+  --accent:#16786c; --accent-hover:#11665c; --accent-soft:#edf7f4; --accent-strong:#23745b;
+  --error:#be4949; --shadow:0 2px 3px #152b3c02;
+  --side-bg:#172e2b; --side-text:#a5b9b3; --side-hover:#29473f; --side-active:#2e5148; --side-active-text:#f2fff9;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:var(--font);font-size:14px;line-height:1.6}
+button,input,textarea,select{font:inherit}
+button{cursor:pointer}
+button:disabled{opacity:.55;cursor:wait}
+:focus-visible{outline:var(--focus);outline-offset:3px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}

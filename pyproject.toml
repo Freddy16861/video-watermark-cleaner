@@ -4,13 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "watermark-cleaner"
-version = "0.3.0"
-description = "Template-free automatic video watermark removal pipeline with optional FastAPI UI."
+version = "1.0.0"
+description = "Video watermark removal with ProPainter / MiniMax-Remover video inpainting, SAM 2.1 selection and a local web UI."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
     "opencv-python>=4.10",
     "numpy>=1.26",
+    "pillow>=10",
     "tqdm>=4.66",
     "fastapi>=0.111",
     "uvicorn[standard]>=0.30",
@@ -19,8 +20,18 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-lama = [
-    "simple-lama-inpainting>=0.1.2",
+# AI engines and SAM 2.1. Install PyTorch with CUDA first (see README), then `pip install -e .[ai]`.
+ai = [
+    "torch>=2.7",
+    "torchvision>=0.22",
+    "diffusers>=0.35",
+    "transformers>=4.56",
+    "accelerate>=1.0",
+    "einops>=0.8",
+    "scipy>=1.11",
+    "matplotlib>=3.8",
+    "huggingface_hub>=0.30",
+    "safetensors>=0.4",
 ]
 
 [project.scripts]
@@ -31,3 +42,6 @@ package-dir = {"" = "src"}
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+watermark_cleaner = ["web/templates/*.html", "web/static/*"]

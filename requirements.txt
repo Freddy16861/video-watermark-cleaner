@@ -1,8 +1,20 @@
-opencv-python>=4.10
-numpy>=1.26
-tqdm>=4.66
-fastapi>=0.111
-uvicorn[standard]>=0.30
-python-multipart>=0.0.9
-aiofiles>=23.2
-simple-lama-inpainting>=1.2  # optional: required for LaMa backend
+# Versions verified on Windows 11 + RTX 5070 Ti (2026-10). PyTorch comes from the CUDA index:
+#   pip install torch==2.11.0 torchvision --index-url https://download.pytorch.org/whl/cu130
+torch==2.11.0
+torchvision==0.26.0
+diffusers==0.41.0
+transformers==5.20.2
+accelerate==1.15.0
+einops==0.8.2
+scipy==1.18.1
+matplotlib==3.11.2
+huggingface_hub==1.33.0
+safetensors==0.8.0
+opencv-python==5.0.0.93
+numpy==2.5.2
+pillow==12.3.0
+tqdm==4.70.1
+fastapi==0.156.8
+uvicorn[standard]==0.54.0
+python-multipart==0.0.32
+aiofiles==25.1.0

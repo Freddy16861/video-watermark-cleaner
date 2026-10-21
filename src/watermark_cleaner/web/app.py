@@ -1,413 +1,432 @@
+"""FastAPI web app: upload → detect / select watermark → preview → background removal job."""
+
 from __future__ import annotations
 
 import asyncio
-import json
-from datetime import datetime
+import logging
+import re
+import uuid
+from functools import partial
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional
 
 import aiofiles
 import cv2
 import numpy as np
-from fastapi import (
-    BackgroundTasks,
-    FastAPI,
-    File,
-    Form,
-    HTTPException,
-    Query,
-    UploadFile,
-)
-from fastapi.responses import FileResponse, HTMLResponse, Response
+from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 
-from ..backends import BackendFactory, ensure_backend
-from ..detector import detect_static_watermark, encode_preview_image
-from ..processor import WatermarkRemovalPipeline
+from .. import __version__, paths
+from ..detector import detect_static_watermark
+from ..engines import DEFAULT_ENGINE, ENGINES, describe_engines
+from ..jobs import JobManager
+from ..masking import MaskTrack
+from ..pipeline import preview_frame, remove_watermark
 from ..session import SessionManager
+from ..tracking import Prompt, SamTracker, sharpen_candidates
+from ..tracking import unavailable_reason as sam_unavailable_reason
+from ..video_io import probe, read_frame
+from ..workflow import EnginePool, build_track
+
+LOGGER = logging.getLogger(__name__)
+
+WEB_DIR = Path(__file__).parent
+OUTPUT_DIR = paths.PROJECT_ROOT / "output"
+VIDEO_SUFFIXES = {".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v", ".flv", ".ts"}
+
+app = FastAPI(title="Watermark Cleaner", version=__version__)
+app.mount("/static", StaticFiles(directory=WEB_DIR / "static"), name="static")
+
+SESSIONS = SessionManager()
+JOBS = JobManager()
+ENGINE_POOL = EnginePool()
+SAM_LOCK = asyncio.Lock()
 
 
-app = FastAPI(
-    title="Watermark Cleaner",
-    description="Template-free automatic video watermark removal with preview.",
-    version="0.3.0",
-)
+# -- helpers --------------------------------------------------------------------------
 
-TEMPLATE_DIR = Path(__file__).with_name("templates")
-INDEX_HTML = TEMPLATE_DIR / "index.html"
-
-SESSION_MANAGER = SessionManager()
-
-
-def _safe_filename(filename: str | None, fallback: str) -> str:
-    if not filename:
-        return fallback
-    return Path(filename).name
-
-
-async def _save_upload(file: UploadFile, destination: Path) -> None:
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    async with aiofiles.open(destination, "wb") as buffer:
-        while True:
-            chunk = await file.read(1 << 20)
-            if not chunk:
-                break
-            await buffer.write(chunk)
-    await file.close()
-
-
-def _resize_for_preview(image: np.ndarray, max_width: int = 960) -> np.ndarray:
-    height, width = image.shape[:2]
-    if width <= max_width:
-        return image
-    scale = max_width / float(width)
-    new_size = (int(width * scale), int(height * scale))
-    return cv2.resize(image, new_size, interpolation=cv2.INTER_AREA)
-
-
-def _overlay_mask(frame: np.ndarray, mask: np.ndarray, bbox: Tuple[int, int, int, int]) -> np.ndarray:
-    overlay = frame.copy()
-    tint = np.zeros_like(frame)
-    tint[:, :, 2] = cv2.GaussianBlur(mask, (7, 7), 0)
-    overlay = cv2.addWeighted(overlay, 1.0, tint, 0.35, 0.0)
-    x, y, w, h = bbox
-    cv2.rectangle(overlay, (x, y), (x + w, y + h), (76, 201, 91), 2)
-    return overlay
-
-
-def _data_url(encoded: str, ext: str = ".jpg") -> str:
-    mime = "image/jpeg"
-    if ext == ".png":
-        mime = "image/png"
-    return f"data:{mime};base64,{encoded}"
-
-
-def _video_metadata(video_path: Path) -> Dict[str, Any]:
-    cap = cv2.VideoCapture(str(video_path))
-    if not cap.isOpened():
-        raise RuntimeError("Unable to open video for metadata inspection.")
-    metadata = {
-        "frame_count": int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 0,
-        "fps": float(cap.get(cv2.CAP_PROP_FPS)) or 0.0,
-        "width": int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)) or 0,
-        "height": int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)) or 0,
-    }
-    cap.release()
-    return metadata
-
-
-def _first_frame(video_path: Path) -> np.ndarray:
-    cap = cv2.VideoCapture(str(video_path))
-    if not cap.isOpened():
-        raise RuntimeError("无法读取视频首帧。")
-    ret, frame = cap.read()
-    cap.release()
-    if not ret:
-        raise RuntimeError("视频为空或损坏，无法获取首帧。")
-    return frame
-
-
-def _parse_selected(raw: str | None) -> List[str]:
-    if not raw:
-        return []
+def _session(session_id: str):
     try:
-        data = json.loads(raw)
-        if isinstance(data, list):
-            return [str(item) for item in data if isinstance(item, str)]
-    except json.JSONDecodeError:
-        pass
-    return [item for item in str(raw).split(",") if item]
+        return SESSIONS.load(session_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
-def _lookup_candidates(metadata: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
-    return {c["id"]: c for c in metadata.get("candidates", [])}
+def _jpeg(image: np.ndarray, quality: int = 88) -> Response:
+    ok, buf = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, quality])
+    if not ok:
+        raise HTTPException(status_code=500, detail="无法编码图片。")
+    return Response(content=buf.tobytes(), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
-def _combine_candidate_masks(session_dir: Path, candidates: Dict[str, Dict[str, Any]], candidate_ids: List[str]) -> np.ndarray | None:
-    combined: np.ndarray | None = None
-    for cid in candidate_ids:
-        info = candidates.get(cid)
-        if not info:
-            continue
-        mask_path = session_dir / info["mask"]
-        mask = cv2.imread(str(mask_path), cv2.IMREAD_GRAYSCALE)
-        if mask is None:
-            continue
-        mask_bin = np.where(mask > 0, 255, 0).astype(np.uint8)
-        if combined is None:
-            combined = np.zeros_like(mask_bin)
-        combined = cv2.bitwise_or(combined, mask_bin)
-    return combined
+def _resize(image: np.ndarray, width: int) -> np.ndarray:
+    h, w = image.shape[:2]
+    if width <= 0 or w <= width:
+        return image
+    return cv2.resize(image, (width, int(h * width / w)), interpolation=cv2.INTER_AREA)
 
 
-def _store_combined_mask(session_dir: Path, combined: np.ndarray) -> Path:
-    path = session_dir / "combined_mask.png"
-    cv2.imwrite(str(path), combined)
-    return path
+def _tint(frame: np.ndarray, mask: np.ndarray) -> np.ndarray:
+    """Overlay a mask as translucent green with a crisp outline."""
+    out = frame.copy()
+    sel = mask > 0
+    green = np.array([71, 160, 32], np.float32)
+    out[sel] = (out[sel].astype(np.float32) * 0.45 + green * 0.55).astype(np.uint8)
+    contours, _ = cv2.findContours(sel.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    cv2.drawContours(out, contours, -1, (173, 255, 120), max(1, frame.shape[1] // 640))
+    return out
 
+
+def _object_payload(obj: Dict[str, Any]) -> Dict[str, Any]:
+    keys = ("id", "kind", "label", "bbox", "area", "score", "track", "prompt", "refined")
+    return {k: obj.get(k) for k in keys}
+
+
+def _engine_options(name: str, settings: "Settings") -> Dict[str, Any]:
+    if name == "minimax":
+        return {"steps": settings.minimax_steps}
+    if name == "opencv":
+        return {"method": settings.opencv_method}
+    return {}
+
+
+async def _in_thread(func, *args, **kwargs):
+    return await asyncio.get_running_loop().run_in_executor(None, partial(func, *args, **kwargs))
+
+
+def _safe_stem(name: str) -> str:
+    stem = re.sub(r'[\\/:*?"<>|\s]+', "_", Path(name).stem).strip("._") or "video"
+    return stem[:80]
+
+
+# -- request models -------------------------------------------------------------------
+
+class Settings(BaseModel):
+    dilate: int = Field(3, ge=0, le=40)
+    feather: int = Field(3, ge=0, le=40)
+    crf: int = Field(16, ge=0, le=40)
+    minimax_steps: int = Field(6, ge=1, le=50)
+    opencv_method: str = "telea"
+
+
+class SegmentRequest(BaseModel):
+    frame_index: int = 0
+    points: List[List[float]] = []       # [x, y, 1|0] in video pixels
+    box: Optional[List[float]] = None    # [x0, y0, x1, y1] in video pixels
+    track: bool = False
+
+
+class ObjectPatch(BaseModel):
+    track: Optional[bool] = None
+
+
+class PreviewRequest(BaseModel):
+    object_ids: List[str]
+    frame_index: int = 0
+    engine: str = DEFAULT_ENGINE
+    settings: Settings = Settings()
+
+
+class JobRequest(BaseModel):
+    session_id: str
+    object_ids: List[str]
+    engine: str = DEFAULT_ENGINE
+    settings: Settings = Settings()
+
+
+# -- pages & status -------------------------------------------------------------------
 
 @app.get("/", response_class=HTMLResponse)
-async def index() -> str:
-    if not INDEX_HTML.exists():
-        raise HTTPException(status_code=500, detail="index.html template missing.")
-    return INDEX_HTML.read_text(encoding="utf-8")
+async def index() -> HTMLResponse:
+    html = (WEB_DIR / "templates" / "index.html").read_text(encoding="utf-8")
+    return HTMLResponse(html.replace("{{VERSION}}", __version__))
 
 
-@app.post("/analyze")
-async def analyze_video(video: UploadFile = File(...)) -> Dict[str, Any]:
-    session = SESSION_MANAGER.create()
-    filename = _safe_filename(video.filename, "input_video.mp4")
-    session.video_path = session.directory / filename
-    await _save_upload(video, session.video_path)
-
+@app.get("/api/status")
+async def status() -> Dict[str, Any]:
+    gpu = None
     try:
-        detection = detect_static_watermark(session.video_path)
-    except Exception as exc:  # pragma: no cover - runtime protection
-        SESSION_MANAGER.cleanup(session.session_id)
-        raise HTTPException(status_code=400, detail=f"自动检测水印失败：{exc}") from exc
+        import torch
 
-    if not detection.candidates:
-        SESSION_MANAGER.cleanup(session.session_id)
-        raise HTTPException(status_code=400, detail="未能找到可疑的水印区域。")
-
-    metadata = _video_metadata(session.video_path)
-    metadata.update(
-        {
-            "created_at": datetime.utcnow().isoformat() + "Z",
-            "video_filename": filename,
-            "candidates": [],
-            "default_selection": [],
-        }
-    )
-
-    frame0 = _first_frame(session.video_path)
-
-    candidates_payload: List[Dict[str, Any]] = []
-    for index, cand in enumerate(sorted(detection.candidates, key=lambda c: c.score, reverse=True)):
-        mask_filename = f"candidate_{cand.id}.png"
-        mask_path = session.directory / mask_filename
-        cv2.imwrite(str(mask_path), cand.mask)
-
-        candidate_meta = {
-            "id": cand.id,
-            "bbox": {"x": cand.bbox[0], "y": cand.bbox[1], "w": cand.bbox[2], "h": cand.bbox[3]},
-            "area": cand.area,
-            "score": cand.score,
-            "mask": mask_filename,
-        }
-        metadata["candidates"].append(candidate_meta)
-
-        overlay = _overlay_mask(frame0.copy(), cand.mask, cand.bbox)
-        preview_b64 = encode_preview_image(_resize_for_preview(overlay, 360))
-        candidates_payload.append(
-            {
-                "id": cand.id,
-                "bbox": candidate_meta["bbox"],
-                "area": cand.area,
-                "score": round(cand.score, 4),
-                "preview": _data_url(preview_b64),
-                "selected": index == 0,
-            }
-        )
-        if index == 0:
-            metadata["default_selection"] = [cand.id]
-
-    heatmap_preview = _data_url(
-        encode_preview_image(_resize_for_preview(detection.heatmap, 360))
-    )
-
-    frame_preview = _data_url(encode_preview_image(_resize_for_preview(frame0, 480)))
-
-    session.save_metadata(metadata)
-
+        if torch.cuda.is_available():
+            gpu = torch.cuda.get_device_name(0)
+    except ImportError:
+        pass
     return {
-        "session_id": session.session_id,
-        "metadata": metadata,
-        "heatmap": heatmap_preview,
-        "frame": frame_preview,
-        "candidates": candidates_payload,
+        "version": __version__,
+        "gpu": gpu,
+        "engines": describe_engines(),
+        "default_engine": DEFAULT_ENGINE,
+        "sam": {"unavailable": sam_unavailable_reason()},
+        "output_dir": str(OUTPUT_DIR),
+        "busy": JOBS.busy(),
     }
 
 
-@app.get("/session/{session_id}/frame/{frame_index}")
-async def fetch_frame(
-    session_id: str,
-    frame_index: int,
-    overlay: bool = Query(False, description="Overlay detected watermark mask."),
-    max_width: int = Query(640, description="Resize width for preview; <=0 to keep original."),
-    selected: str | None = Query(None, description="Comma separated candidate ids."),
-) -> Response:
-    session = SESSION_MANAGER.load(session_id)
-    metadata = session.load_metadata()
-    frame_count = int(metadata.get("frame_count", 0))
-    if frame_count and not (0 <= frame_index < frame_count):
-        raise HTTPException(status_code=404, detail="帧索引超出范围。")
+# -- sessions ---------------------------------------------------------------------------
 
-    cap = cv2.VideoCapture(str(session.video_path))
-    if not cap.isOpened():
-        raise HTTPException(status_code=500, detail="无法打开视频。")
-    cap.set(cv2.CAP_PROP_POS_FRAMES, frame_index)
-    ret, frame = cap.read()
-    cap.release()
-    if not ret:
-        raise HTTPException(status_code=404, detail="指定帧不存在。")
+@app.post("/api/sessions")
+async def create_session(video: UploadFile = File(...)) -> Dict[str, Any]:
+    original = Path(video.filename or "video.mp4").name
+    suffix = Path(original).suffix.lower()
+    if suffix not in VIDEO_SUFFIXES:
+        raise HTTPException(status_code=400, detail=f"不支持的文件类型 {suffix or '(无扩展名)'}，请上传视频文件。")
+    session = SESSIONS.create()
+    target = session.directory / f"input{suffix}"
+    async with aiofiles.open(target, "wb") as fh:
+        while chunk := await video.read(1 << 20):
+            await fh.write(chunk)
+    try:
+        info = probe(target)
+        if info.frame_count <= 0 or info.width <= 0:
+            raise RuntimeError("视频没有可读取的画面。")
+    except Exception as exc:
+        SESSIONS.cleanup(session.session_id)
+        raise HTTPException(status_code=400, detail=f"无法读取这个视频：{exc}") from exc
+    meta = {
+        "video_filename": target.name,
+        "original_name": original,
+        "info": {"width": info.width, "height": info.height, "fps": info.fps, "frame_count": info.frame_count},
+        "objects": [],
+    }
+    session.save_metadata(meta)
+    return {"session_id": session.session_id, **meta}
 
-    if overlay:
-        candidate_ids = _parse_selected(selected)
-        candidate_lookup = _lookup_candidates(metadata)
-        combined = _combine_candidate_masks(session.directory, candidate_lookup, candidate_ids)
-        if combined is not None:
-            union_bbox = (
-                0,
-                0,
-                combined.shape[1],
-                combined.shape[0],
+
+@app.post("/api/sessions/{session_id}/detect")
+async def detect(session_id: str) -> Dict[str, Any]:
+    session = _session(session_id)
+    try:
+        result = await _in_thread(detect_static_watermark, session.video_path)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"自动检测失败：{exc}") from exc
+    sam_used = False
+    if sam_unavailable_reason() is None:
+        async with SAM_LOCK:
+            try:
+                await _in_thread(sharpen_candidates, result)
+                sam_used = True
+            except Exception as exc:  # detection still usable without SAM
+                LOGGER.warning("SAM 精修失败：%s", exc)
+
+    meta = session.load_metadata()
+    for obj in [o for o in meta.get("objects", []) if o.get("kind") == "auto"]:
+        session.remove_object(obj["id"])
+    added = []
+    info = meta.get("info", {})
+    max_area = 0.12 * info.get("width", 1) * info.get("height", 1)  # no watermark covers this much
+    plausible = [c for c in result.candidates if c.area <= max_area]
+    for n, cand in enumerate(plausible[:12], 1):
+        entry = {
+            "id": cand.id[:16], "kind": "auto", "label": f"自动候选 {n}",
+            "bbox": list(cand.bbox), "area": cand.area, "score": round(cand.score, 4),
+            "track": False, "prompt": None, "refined": cand.refined,
+        }
+        added.append(_object_payload(session.add_object(entry, cand.mask)))
+    return {"objects": added, "sam_used": sam_used}
+
+
+@app.get("/api/sessions/{session_id}")
+async def get_session(session_id: str) -> Dict[str, Any]:
+    session = _session(session_id)
+    meta = session.load_metadata()
+    return {"session_id": session_id, "info": meta.get("info"), "original_name": meta.get("original_name"),
+            "objects": [_object_payload(o) for o in meta.get("objects", [])]}
+
+
+@app.get("/api/sessions/{session_id}/frame/{frame_index}")
+async def frame_image(session_id: str, frame_index: int, width: int = Query(960),
+                      objects: str = Query("", description="逗号分隔的水印区域编号，叠加显示")) -> Response:
+    session = _session(session_id)
+    try:
+        frame = await _in_thread(read_frame, session.video_path, max(0, frame_index))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    ids = [i for i in objects.split(",") if i]
+    if ids:
+        mask = np.zeros(frame.shape[:2], np.uint8)
+        for object_id in ids:
+            try:
+                mask = np.maximum(mask, session.load_mask(object_id))
+            except KeyError:
+                continue
+        frame = _tint(frame, mask)
+    return _jpeg(_resize(frame, width))
+
+
+@app.post("/api/sessions/{session_id}/objects")
+async def add_object(session_id: str, req: SegmentRequest) -> Dict[str, Any]:
+    session = _session(session_id)
+    reason = sam_unavailable_reason()
+    if reason:
+        raise HTTPException(status_code=400, detail=f"无法使用框选/点选：{reason}")
+    if not req.points and not req.box:
+        raise HTTPException(status_code=400, detail="请在画面上点一下或拖一个框。")
+    prompt = Prompt(frame_index=req.frame_index,
+                    points=[(p[0], p[1], bool(p[2]) if len(p) > 2 else True) for p in req.points],
+                    box=tuple(req.box) if req.box else None)
+    frame = await _in_thread(read_frame, session.video_path, max(0, req.frame_index))
+    async with SAM_LOCK:
+        try:
+            tracker = await _in_thread(SamTracker.shared)
+            mask = await _in_thread(tracker.segment, frame, prompt)
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"分割失败：{exc}") from exc
+    if not (mask > 0).any():
+        raise HTTPException(status_code=422, detail="这个位置没有分割出物体，换个位置或改用拖框试试。")
+    x, y, w, h = cv2.boundingRect((mask > 0).astype(np.uint8))
+    manual = sum(1 for o in session.objects() if o.get("kind") == "manual") + 1
+    entry = {
+        "id": uuid.uuid4().hex[:16], "kind": "manual", "label": f"手动选区 {manual}",
+        "bbox": [int(x), int(y), int(w), int(h)], "area": int((mask > 0).sum()), "score": None,
+        "track": req.track, "refined": True,
+        "prompt": {"frame_index": req.frame_index, "points": [list(p) for p in prompt.points],
+                   "box": list(prompt.box) if prompt.box else None},
+    }
+    return _object_payload(session.add_object(entry, mask))
+
+
+@app.patch("/api/sessions/{session_id}/objects/{object_id}")
+async def patch_object(session_id: str, object_id: str, req: ObjectPatch) -> Dict[str, Any]:
+    session = _session(session_id)
+    changes = {k: v for k, v in req.model_dump().items() if v is not None}
+    try:
+        return _object_payload(session.update_object(object_id, **changes))
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="水印区域不存在。") from exc
+
+
+@app.delete("/api/sessions/{session_id}/objects/{object_id}")
+async def delete_object(session_id: str, object_id: str) -> Dict[str, Any]:
+    session = _session(session_id)
+    try:
+        session.remove_object(object_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="水印区域不存在。") from exc
+    return {"ok": True}
+
+
+@app.post("/api/sessions/{session_id}/preview")
+async def preview(session_id: str, req: PreviewRequest) -> Response:
+    session = _session(session_id)
+    if req.engine not in ENGINES:
+        raise HTTPException(status_code=400, detail=f"未知引擎：{req.engine}")
+    objects = {o["id"]: o for o in session.objects()}
+    ids = [i for i in req.object_ids if i in objects]
+    if not ids:
+        raise HTTPException(status_code=400, detail="请至少选择一个水印区域。")
+    # Preview a single frame: every selected mask as drawn on its own frame (no tracking).
+    mask = np.zeros((1, 1), np.uint8)
+    for object_id in ids:
+        m = session.load_mask(object_id)
+        mask = m if mask.shape != m.shape else np.maximum(mask, m)
+    track = MaskTrack.from_static(mask)
+
+    lock = ENGINE_POOL.lock(req.engine)
+    if not lock.acquire(timeout=0.5):
+        raise HTTPException(status_code=409, detail="这个引擎正在处理任务，等任务结束后再预览，或换一个引擎。")
+    try:
+        engine = await _in_thread(ENGINE_POOL.get, req.engine, **_engine_options(req.engine, req.settings))
+        _, cleaned = await _in_thread(preview_frame, session.video_path, track, engine, req.frame_index,
+                                      req.settings.dilate, req.settings.feather)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"预览失败：{exc}") from exc
+    finally:
+        lock.release()
+    return _jpeg(cleaned, 92)
+
+
+# -- jobs -------------------------------------------------------------------------------
+
+@app.post("/api/jobs")
+async def create_job(req: JobRequest) -> Dict[str, Any]:
+    session = _session(req.session_id)
+    if req.engine not in ENGINES:
+        raise HTTPException(status_code=400, detail=f"未知引擎：{req.engine}")
+    reason = ENGINES[req.engine].availability()
+    if reason:
+        raise HTTPException(status_code=400, detail=f"{ENGINES[req.engine].label} 不可用：{reason}")
+    if not [o for o in session.objects() if o["id"] in req.object_ids]:
+        raise HTTPException(status_code=400, detail="请至少选择一个水印区域。")
+    meta = session.load_metadata()
+    original = meta.get("original_name", "video.mp4")
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    output = OUTPUT_DIR / f"{_safe_stem(original)}_去水印_{uuid.uuid4().hex[:6]}.mp4"
+    settings, engine_name, object_ids = req.settings, req.engine, list(req.object_ids)
+
+    def run(job) -> Path:
+        def mask_progress(label: str, value: float) -> None:
+            job.update(label, value)
+
+        job.update("准备遮罩", 0)
+        track = build_track(session, object_ids, progress=mask_progress, cancelled=job.cancelled)
+        if any(o.get("track") for o in session.objects() if o["id"] in object_ids):
+            SamTracker.release()
+        job.update("加载模型", 0)
+        lock = ENGINE_POOL.lock(engine_name)
+        with lock:
+            engine = ENGINE_POOL.get(engine_name, **_engine_options(engine_name, settings))
+            job.update("去除水印", 0)
+            return remove_watermark(
+                session.video_path, output, track, engine,
+                dilate_px=settings.dilate, feather_px=settings.feather, crf=settings.crf,
+                progress=lambda done, total: job.update(None, done / max(total, 1)),
+                cancelled=job.cancelled,
             )
-            frame = _overlay_mask(frame, combined, union_bbox)
 
-    if max_width > 0:
-        frame = _resize_for_preview(frame, max_width=max_width)
-
-    success, buffer = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 85])
-    if not success:
-        raise HTTPException(status_code=500, detail="无法编码预览帧。")
-    return Response(content=buffer.tobytes(), media_type="image/jpeg")
+    job = JOBS.submit(original, run)
+    return job.to_dict()
 
 
-@app.post("/preview")
-async def preview_processed_frame(
-    session_id: str = Form(...),
-    frame_index: int = Form(0),
-    dilate: int = Form(2),
-    feather: int = Form(3),
-    radius: float = Form(3.0),
-    inpaint_method: str = Form("telea"),
-    max_width: int = Form(960),
-    backend: str = Form("opencv"),
-    selected: str = Form(...),
-) -> Response:
-    session = SESSION_MANAGER.load(session_id)
-    metadata = session.load_metadata()
-    frame_count = int(metadata.get("frame_count", 0))
-    if frame_count and not (0 <= frame_index < frame_count):
-        raise HTTPException(status_code=404, detail="帧索引超出范围。")
-
-    candidate_ids = _parse_selected(selected)
-    if not candidate_ids:
-        raise HTTPException(status_code=400, detail="请至少选择一个候选区域。")
-
-    candidate_lookup = _lookup_candidates(metadata)
-    combined = _combine_candidate_masks(session.directory, candidate_lookup, candidate_ids)
-    if combined is None:
-        raise HTTPException(status_code=400, detail="所选候选区域的遮罩文件缺失。")
-
-    try:
-        backend_name = ensure_backend(backend)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    factory = BackendFactory(
-        backend_name=backend_name,
-        dilate=dilate,
-        feather=feather,
-    )
-    mask_bundle = factory.build_mask(combined)
-    try:
-        backend_impl = factory.create_backend()
-    except RuntimeError as exc:
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
-
-    cap = cv2.VideoCapture(str(session.video_path))
-    if not cap.isOpened():
-        raise HTTPException(status_code=500, detail="无法打开视频。")
-    cap.set(cv2.CAP_PROP_POS_FRAMES, frame_index)
-    ret, frame = cap.read()
-    cap.release()
-    if not ret:
-        raise HTTPException(status_code=404, detail="指定帧不可用。")
-
-    try:
-        cleaned = backend_impl.process_frame(frame, mask_bundle, radius, inpaint_method)
-    except RuntimeError as exc:
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
-
-    if max_width > 0:
-        cleaned = _resize_for_preview(cleaned, max_width=max_width)
-
-    success, buffer = cv2.imencode(".jpg", cleaned, [cv2.IMWRITE_JPEG_QUALITY, 90])
-    if not success:
-        raise HTTPException(status_code=500, detail="无法编码去水印预览。")
-    return Response(content=buffer.tobytes(), media_type="image/jpeg")
+@app.get("/api/jobs")
+async def list_jobs() -> List[Dict[str, Any]]:
+    return [j.to_dict() for j in JOBS.list()]
 
 
-@app.post("/process")
-async def process_video(
-    background: BackgroundTasks,
-    session_id: str = Form(...),
-    dilate: int = Form(2),
-    feather: int = Form(3),
-    radius: float = Form(3.0),
-    detect_every: int = Form(5),
-    threshold: float = Form(0.65),
-    search_expansion: int = Form(16),
-    mask_threshold: int = Form(235),
-    invert_mask: bool = Form(False),
-    inpaint_method: str = Form("telea"),
-    backend: str = Form("opencv"),
-    selected: str = Form(...),
-) -> FileResponse:
-    session = SESSION_MANAGER.load(session_id)
-    metadata = session.load_metadata()
+@app.post("/api/jobs/{job_id}/cancel")
+async def cancel_job(job_id: str) -> Dict[str, Any]:
+    job = JOBS.get(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="任务不存在。")
+    JOBS.cancel(job_id)
+    return job.to_dict()
 
-    candidate_ids = _parse_selected(selected)
-    if not candidate_ids:
-        raise HTTPException(status_code=400, detail="请至少选择一个候选区域。")
 
-    candidate_lookup = _lookup_candidates(metadata)
-    combined = _combine_candidate_masks(session.directory, candidate_lookup, candidate_ids)
-    if combined is None:
-        raise HTTPException(status_code=400, detail="所选候选区域的遮罩文件缺失。")
+@app.delete("/api/jobs")
+async def clear_finished_jobs() -> Dict[str, Any]:
+    JOBS.remove_finished()
+    return {"ok": True}
 
-    combined_path = _store_combined_mask(session.directory, combined)
-    session.mask_path = combined_path
 
-    output_path = session.directory / f"{Path(metadata.get('video_filename', 'output')).stem}_cleaned.mp4"
+@app.get("/api/jobs/{job_id}/download")
+async def download(job_id: str, inline: bool = False) -> FileResponse:
+    job = JOBS.get(job_id)
+    if job is None or job.state != "done" or job.output is None or not job.output.exists():
+        raise HTTPException(status_code=404, detail="成品不存在。")
+    return FileResponse(job.output, media_type="video/mp4",
+                        filename=None if inline else job.output.name,
+                        content_disposition_type="inline" if inline else "attachment")
 
-    try:
-        backend_name = ensure_backend(backend)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    pipeline = WatermarkRemovalPipeline(
-        input_video=session.video_path,
-        template_path=None,
-        output_path=output_path,
-        mask_path=None,
-        invert_mask=invert_mask,
-        mask_threshold=mask_threshold,
-        dilate_iterations=dilate,
-        feather=feather,
-        frame_mask=combined,
-        match_threshold=threshold,
-        search_expansion=search_expansion,
-        detection_interval=detect_every,
-        inpaint_radius=radius,
-        inpaint_method=inpaint_method,
-        progress=False,
-        backend=backend_name,
-    )
+@app.post("/api/jobs/{job_id}/reveal")
+async def reveal(job_id: str) -> Dict[str, Any]:
+    """Open the output folder in Explorer with the file selected (local tool convenience)."""
+    import subprocess
+    import sys
 
-    loop = asyncio.get_running_loop()
-    try:
-        await loop.run_in_executor(None, pipeline.run)
-    except Exception as exc:  # pragma: no cover - pipeline protection
-        raise HTTPException(status_code=500, detail=f"处理失败：{exc}") from exc
+    job = JOBS.get(job_id)
+    if job is None or job.output is None or not job.output.exists():
+        raise HTTPException(status_code=404, detail="成品不存在。")
+    if sys.platform == "win32":
+        subprocess.Popen(["explorer", "/select,", str(job.output)])
+    return {"path": str(job.output)}
 
-    background.add_task(SESSION_MANAGER.cleanup, session.session_id)
 
-    media_type = "video/mp4" if output_path.suffix.lower() == ".mp4" else "application/octet-stream"
-    return FileResponse(
-        path=output_path,
-        media_type=media_type,
-        filename=output_path.name,
-        background=background,
-    )
+@app.exception_handler(Exception)
+async def unhandled(_request, exc: Exception) -> JSONResponse:
+    LOGGER.exception("未处理的错误：%s", exc)
+    return JSONResponse(status_code=500, content={"detail": f"服务出错：{exc}"})

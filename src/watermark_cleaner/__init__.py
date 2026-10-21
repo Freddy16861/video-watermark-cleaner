@@ -1,5 +1,7 @@
 """Toolkit for high-quality video watermark removal."""
 
-from .processor import WatermarkRemovalPipeline
+__version__ = "1.0.0"
 
-__all__ = ["WatermarkRemovalPipeline"]
+from .processor import WatermarkRemovalPipeline  # noqa: E402
+
+__all__ = ["WatermarkRemovalPipeline", "__version__"]

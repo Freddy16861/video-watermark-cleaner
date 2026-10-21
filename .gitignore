@@ -37,3 +37,9 @@ logs/
 .beads-credential-key
 .beads/proxieddb/
 *.gate.lock*
+
+# Local background service state and logs
+.local-server/
+
+# Serena code-intelligence cache
+.serena/

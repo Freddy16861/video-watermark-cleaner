@@ -1,675 +1,151 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
-  <head>
-    <meta charset="utf-8">
-    <title>视频去水印 - 自动检测版</title>
-    <style>
-      :root {
-        color-scheme: light;
-        font-family: "Segoe UI", "Microsoft YaHei", Arial, sans-serif;
-        background: #f0f4f8;
-        color: #1f2933;
-      }
-      body {
-        margin: 0;
-        padding: 0;
-      }
-      header {
-        background: linear-gradient(120deg, #0f62fe, #33b1ff);
-        color: #fff;
-        padding: 28px 40px;
-      }
-      header h1 {
-        margin: 0;
-        font-size: 28px;
-      }
-      header p {
-        margin: 6px 0 0;
-        font-size: 15px;
-        opacity: 0.9;
-      }
-      main {
-        max-width: 1040px;
-        margin: 32px auto 48px;
-        padding: 0 24px;
-      }
-      section {
-        background: #fff;
-        border-radius: 16px;
-        padding: 24px 28px;
-        margin-bottom: 24px;
-        box-shadow: 0 18px 36px rgba(15, 23, 42, 0.08);
-      }
-      section h2 {
-        margin-top: 0;
-        font-size: 20px;
-      }
-      label {
-        font-weight: 600;
-        font-size: 14px;
-      }
-      input[type="file"],
-      input[type="number"],
-      input[type="range"],
-      select {
-        width: 100%;
-        margin-top: 8px;
-        margin-bottom: 16px;
-        padding: 10px 12px;
-        border-radius: 10px;
-        border: 1px solid #cbd2d9;
-        font-size: 14px;
-        box-sizing: border-box;
-      }
-      input[type="range"] {
-        padding: 0;
-      }
-      button {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        padding: 12px 20px;
-        border: none;
-        border-radius: 12px;
-        background: linear-gradient(135deg, #0043ce, #0f62fe);
-        color: #fff;
-        font-size: 15px;
-        font-weight: 600;
-        cursor: pointer;
-        box-shadow: 0 10px 24px rgba(15, 100, 239, 0.32);
-        transition: transform 0.18s ease, box-shadow 0.18s ease;
-      }
-      button:disabled {
-        opacity: 0.55;
-        cursor: not-allowed;
-        box-shadow: none;
-        transform: none;
-      }
-      button:hover:not(:disabled) {
-        transform: translateY(-2px);
-        box-shadow: 0 14px 32px rgba(15, 100, 239, 0.38);
-      }
-      .btn-secondary {
-        background: linear-gradient(135deg, #2d3748, #4a5568);
-        box-shadow: 0 10px 20px rgba(45, 55, 72, 0.25);
-      }
-      .flex {
-        display: flex;
-        gap: 24px;
-        flex-wrap: wrap;
-      }
-      .preview-card {
-        flex: 2 1 480px;
-      }
-      .info-card {
-        flex: 1 1 240px;
-      }
-      .media-container {
-        background: #0b1f35;
-        border-radius: 14px;
-        padding: 12px;
-        text-align: center;
-      }
-      .media-container img {
-        max-width: 100%;
-        border-radius: 12px;
-      }
-      .controls {
-        display: flex;
-        align-items: center;
-        gap: 12px;
-        margin-top: 14px;
-      }
-      .controls span {
-        font-size: 14px;
-        font-weight: 600;
-      }
-      .candidate-panel {
-        margin-top: 18px;
-        background: #f8fafc;
-        border-radius: 12px;
-        padding: 16px 18px;
-        border: 1px solid #d9e2ec;
-      }
-      .candidate-panel h3 {
-        margin: 0 0 12px;
-        font-size: 16px;
-        color: #102a43;
-      }
-      .candidate-list {
-        display: flex;
-        flex-direction: column;
-        gap: 12px;
-        max-height: 320px;
-        overflow-y: auto;
-      }
-      .candidate-item {
-        display: flex;
-        gap: 12px;
-        align-items: flex-start;
-        padding: 10px 12px;
-        border: 1px solid #cbd2d9;
-        border-radius: 10px;
-        background: #ffffff;
-      }
-      .candidate-item input[type="checkbox"] {
-        margin-top: 6px;
-      }
-      .candidate-item img {
-        width: 120px;
-        border-radius: 8px;
-        border: 1px solid #d9e2ec;
-      }
-      .candidate-meta {
-        display: flex;
-        flex-direction: column;
-        gap: 4px;
-        font-size: 13px;
-        color: #334e68;
-      }
-      .candidate-status {
-        margin-top: 10px;
-        font-size: 13px;
-        color: #52606d;
-      }
-      .grid {
-        display: grid;
-        gap: 16px;
-        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-      }
-      .tip {
-        font-size: 13px;
-        color: #5a7184;
-        margin-top: -8px;
-        margin-bottom: 16px;
-      }
-      .status {
-        font-size: 14px;
-        font-weight: 600;
-        color: #0f62fe;
-      }
-      .status.error {
-        color: #d12765;
-      }
-      .badge {
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-        background: rgba(15, 98, 254, 0.12);
-        color: #0f62fe;
-        padding: 6px 12px;
-        border-radius: 999px;
-        font-size: 13px;
-        font-weight: 600;
-      }
-      footer {
-        text-align: center;
-        color: #829ab1;
-        font-size: 12px;
-        margin-bottom: 32px;
-      }
-      .hidden {
-        display: none !important;
-      }
-      .param-group label {
-        display: block;
-      }
-    </style>
-  </head>
-  <body>
-    <header>
-      <h1>视频去水印（自动检测版）</h1>
-      <p>上传视频即可自动分析水印位置，可逐帧预览并在确认后一次性去除水印。</p>
-    </header>
-    <main>
-      <section id="upload-section">
-        <h2>1. 上传视频并自动分析</h2>
-        <label for="video-input">选择视频文件</label>
-        <input id="video-input" type="file" accept="video/*" />
-        <p class="tip">温馨提示：建议使用清晰的原始视频，水印静止效果最佳。视频不会离开本机。</p>
-        <button id="analyze-btn">上传并分析水印</button>
-        <span id="upload-status" class="status"></span>
-      </section>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>去水印 · 本机</title>
+  <script>
+    try { const t = localStorage.getItem("wmc-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}
+  </script>
+  <link rel="stylesheet" href="/static/tokens.css?v={{VERSION}}">
+  <link rel="stylesheet" href="/static/app.css?v={{VERSION}}">
+</head>
+<body>
+<div class="shell">
+  <header>
+    <a class="brand" href="/"><span class="brand-mark">w.</span>去水印<span class="local-tag">本机</span></a>
+    <div class="header-actions">
+      <span id="service-status" class="service-status">正在连接…</span>
+      <button id="theme-toggle" class="icon-button" type="button" title="切换浅色 / 深色" aria-label="切换主题">◐</button>
+      <button id="settings-toggle" class="quiet-button" type="button" aria-expanded="false" aria-controls="settings-panel">偏好设置</button>
+    </div>
+  </header>
 
-      <section id="preview-section" class="hidden">
-        <h2>2. 分析结果与逐帧预览</h2>
-        <div class="flex">
-          <div class="preview-card">
-            <div class="media-container">
-              <img id="preview-image" alt="水印预览" />
-            </div>
-            <div class="controls">
-              <input id="frame-slider" type="range" min="0" max="0" value="0" />
-              <span id="frame-label">第 0 帧</span>
-              <button type="button" id="toggle-overlay" class="btn-secondary">遮罩：开启</button>
-              <button type="button" id="preview-clean-btn" class="btn-secondary">预览去除效果</button>
-            </div>
-            <div id="preview-clean-status" class="status"></div>
-          </div>
-          <div class="info-card">
-            <div class="media-container">
-              <img id="heatmap-image" alt="水印热力图" />
-            </div>
-            <div id="meta-info" class="tip"></div>
-          </div>
-        </div>
-        <div class="candidate-panel">
-          <h3>候选区域</h3>
-          <div class="candidate-list" id="candidate-list"></div>
-          <div class="candidate-status" id="candidate-status">等待分析结果…</div>
-        </div>
-      </section>
+  <section class="intro">
+    <div class="eyebrow">CLEAN FRAMES, KEEP THE STORY</div>
+    <h1>去掉水印，<br>留下画面本身。</h1>
+    <p>上传视频，选中水印，AI 会参考前后帧把被挡住的画面补回来。</p>
+  </section>
 
-      <section id="process-section" class="hidden">
-        <h2>3. 阈值调节与输出</h2>
-        <form id="process-form">
-          <input type="hidden" name="selected" id="selected-field" />
-          <input type="hidden" name="session_id" id="session-id" />
-          <div class="grid">
-            <div class="param-group">
-              <label for="dilate">遮罩膨胀次数</label>
-              <input id="dilate" name="dilate" type="number" min="0" value="2" />
-              <p class="tip">适当膨胀可以覆盖水印发光边缘，默认 2。</p>
-            </div>
-            <div class="param-group">
-              <label for="feather">羽化像素</label>
-              <input id="feather" name="feather" type="number" min="0" value="3" />
-              <p class="tip">增加羽化可柔化边缘，避免移除后出现硬边。</p>
-            </div>
-            <div class="param-group">
-              <label for="radius">修复半径</label>
-              <input id="radius" name="radius" type="number" min="0" step="0.1" value="3.0" />
-              <p class="tip">半径越大修复越强，但可能导致模糊。默认 3.0。</p>
-            </div>
-            <div class="param-group">
-              <label for="inpaint_method">修复算法</label>
-              <select id="inpaint_method" name="inpaint_method">
-                <option value="telea" selected>Telea（锐利快速）</option>
-                <option value="navier-stokes">Navier-Stokes（平滑细腻）</option>
-              </select>
-              <p class="tip">根据素材选择合适算法，Navier-Stokes 对渐变更友好。</p>
-            </div>
-            <div class="param-group">
-              <label for="backend">处理引擎</label>
-              <select id="backend" name="backend">
-                <option value="opencv" selected>OpenCV Inpaint（无需额外模型）</option>
-                <option value="lama">LaMa 深度模型（需要 simple-lama-inpainting）</option>
-              </select>
-              <p class="tip">LaMa 由深度学习模型驱动，效果更好但需要安装 PyTorch 及权重。</p>
-            </div>
-          </div>
-          <button type="submit" id="process-btn">开始去水印并下载结果</button>
-          <span id="process-status" class="status"></span>
-        </form>
-      </section>
-    </main>
-    <footer>处理完全在本地完成，如需重新分析请刷新页面或重新上传视频。</footer>
+  <section class="workspace">
+    <!-- Step 1: choose a video -->
+    <div id="composer" class="composer card">
+      <div class="composer-top"><span>选择视频</span><span class="shortcut">MP4 · MOV · MKV · WEBM</span></div>
+      <label id="drop-zone" class="drop-zone" for="file-input">
+        <input id="file-input" type="file" accept="video/*,.mkv,.flv,.ts" class="sr-only">
+        <span class="drop-icon" aria-hidden="true">↑</span>
+        <strong id="drop-title">把视频拖到这里，或点击选择</strong>
+        <small id="drop-hint">视频只在这台电脑上处理</small>
+      </label>
+      <div class="input-tools">
+        <span id="file-summary">还没有选择文件</span>
+        <button id="clear-file" class="text-button" type="button" hidden>清空</button>
+      </div>
+      <div class="download-options">
+        <fieldset class="mode-switch" id="engine-switch" aria-label="去除引擎"></fieldset>
+        <label class="quality-label">定位水印
+          <select id="detect-mode">
+            <option value="auto">自动检测</option>
+            <option value="manual">我来框选</option>
+          </select>
+        </label>
+      </div>
+      <button id="upload-button" class="primary-button wide" type="button" disabled><span>上传并定位水印</span><span>→</span></button>
+      <p id="engine-note" class="small-note"></p>
+    </div>
 
-    <script>
-      const analyzeBtn = document.getElementById("analyze-btn");
-      const uploadStatus = document.getElementById("upload-status");
-      const previewSection = document.getElementById("preview-section");
-      const processSection = document.getElementById("process-section");
-      const previewImage = document.getElementById("preview-image");
-      const heatmapImage = document.getElementById("heatmap-image");
-      const frameSlider = document.getElementById("frame-slider");
-      const frameLabel = document.getElementById("frame-label");
-      const toggleOverlayBtn = document.getElementById("toggle-overlay");
-      const sessionIdInput = document.getElementById("session-id");
-      const metaInfo = document.getElementById("meta-info");
-      const candidateListEl = document.getElementById("candidate-list");
-      const candidateStatusEl = document.getElementById("candidate-status");
-      const selectedField = document.getElementById("selected-field");
-      let candidates = [];
-      let selectedCandidates = [];
-      const previewCleanBtn = document.getElementById("preview-clean-btn");
-      const previewCleanStatus = document.getElementById("preview-clean-status");
-      const processForm = document.getElementById("process-form");
-      const processBtn = document.getElementById("process-btn");
-      const processStatus = document.getElementById("process-status");
-      const dilateInput = document.getElementById("dilate");
-      const featherInput = document.getElementById("feather");
-      const radiusInput = document.getElementById("radius");
-      const inpaintMethodSelect = document.getElementById("inpaint_method");
-      const backendSelect = document.getElementById("backend");
-      let currentSession = null;
-      let currentOverlay = true;
-      let metadata = null;
-      let isShowingClean = false;
+    <!-- Step 2: pick the watermark, preview, run -->
+    <div id="editor" class="editor card" hidden>
+      <div class="editor-head">
+        <div class="result-meta"><span>当前视频</span><span id="video-meta"></span></div>
+        <button id="change-video" class="text-button" type="button">换一个视频</button>
+      </div>
+      <h2 id="video-title" class="editor-title"></h2>
 
+      <div class="stage-tools">
+        <fieldset class="mode-switch" id="tool-switch" aria-label="选择方式">
+          <label><input type="radio" name="tool" value="box" checked><span>拖框选择</span></label>
+          <label><input type="radio" name="tool" value="point"><span>点选</span></label>
+        </fieldset>
+        <fieldset class="mode-switch" id="view-switch" aria-label="画面">
+          <label><input type="radio" name="view" value="mask" checked><span>水印范围</span></label>
+          <label><input type="radio" name="view" value="original"><span>原画面</span></label>
+          <label><input type="radio" name="view" value="preview"><span>去除效果</span></label>
+        </fieldset>
+      </div>
 
-      function updateSelectedField() {
-        if (selectedField) {
-          selectedField.value = JSON.stringify(selectedCandidates);
-        }
-      }
+      <div id="stage" class="stage">
+        <img id="stage-image" alt="视频画面">
+        <canvas id="stage-canvas" aria-label="在画面上拖框或点击选择水印"></canvas>
+        <div id="stage-busy" class="stage-busy" hidden><span class="spinner"></span><span id="stage-busy-text">处理中…</span></div>
+      </div>
 
-      function updateCandidateStatus() {
-        if (!candidateStatusEl) return;
-        if (!candidates.length) {
-          candidateStatusEl.textContent = '未检测到候选区域，可以尝试重新分析或手动添加。';
-        } else if (!selectedCandidates.length) {
-          candidateStatusEl.textContent = '未选择任何候选区域，处理时将不会去除水印。';
-        } else {
-          candidateStatusEl.textContent = `已选择 ${selectedCandidates.length} 个候选区域。`;
-        }
-      }
+      <div class="frame-row">
+        <button id="frame-prev" class="icon-button" type="button" aria-label="上一段">‹</button>
+        <input id="frame-slider" type="range" min="0" max="0" value="0" aria-label="选择帧">
+        <button id="frame-next" class="icon-button" type="button" aria-label="下一段">›</button>
+        <span id="frame-label" class="frame-label">第 0 帧</span>
+      </div>
 
-      function renderCandidates() {
-        if (!candidateListEl) return;
-        candidateListEl.innerHTML = '';
-        if (!candidates.length) {
-          const empty = document.createElement('div');
-          empty.className = 'candidate-status';
-          empty.textContent = '未检测到候选区域。';
-          candidateListEl.appendChild(empty);
-          updateCandidateStatus();
-          return;
-        }
-        candidates.forEach((cand, index) => {
-          const wrapper = document.createElement('label');
-          wrapper.className = 'candidate-item';
+      <div class="objects-head">
+        <strong>水印区域</strong><span id="object-count" class="count">0</span>
+        <span id="objects-hint" class="objects-hint">勾选要去除的区域；没找到就在画面上拖一个框。</span>
+      </div>
+      <div id="object-list" class="object-list"></div>
+      <div id="objects-empty" class="empty-state compact">
+        <span class="empty-icon">⌗</span>
+        <div><strong>还没有水印区域。</strong><p>在上面的画面里拖一个框圈住水印，SAM 2.1 会自动找出它的轮廓。</p></div>
+      </div>
 
-          const checkbox = document.createElement('input');
-          checkbox.type = 'checkbox';
-          checkbox.value = cand.id;
-          checkbox.checked = selectedCandidates.includes(cand.id);
-          checkbox.addEventListener('change', async () => {
-            if (checkbox.checked) {
-              if (!selectedCandidates.includes(cand.id)) {
-                selectedCandidates.push(cand.id);
-              }
-            } else {
-              selectedCandidates = selectedCandidates.filter((id) => id !== cand.id);
-            }
-            isShowingClean = false;
-            showStatus(previewCleanStatus, '');
-            updateSelectedField();
-            updateCandidateStatus();
-            if (currentOverlay && currentSession) {
-              try {
-                const frameUrl = await fetchFrame(Number(frameSlider.value));
-                if (frameUrl) {
-                  const oldUrl = previewImage.dataset.url;
-                  if (oldUrl) {
-                    URL.revokeObjectURL(oldUrl);
-                  }
-                  previewImage.dataset.url = frameUrl;
-                  previewImage.src = frameUrl;
-                }
-              } catch (err) {
-                console.error(err);
-              }
-            }
-          });
+      <div class="editor-actions">
+        <button id="preview-button" class="quiet-button" type="button">预览这一帧</button>
+        <button id="run-button" class="primary-button wide" type="button"><span>开始去水印</span><span>→</span></button>
+      </div>
+      <p id="run-note" class="small-note"></p>
+    </div>
 
-          const meta = document.createElement('div');
-          meta.className = 'candidate-meta';
-          const title = document.createElement('strong');
-          title.textContent = `候选 ${index + 1}`;
-          const score = document.createElement('span');
-          score.textContent = `评分: ${cand.score}`;
-          const area = document.createElement('span');
-          area.textContent = `面积: ${cand.area}`;
-          meta.appendChild(title);
-          meta.appendChild(score);
-          meta.appendChild(area);
+    <!-- Preferences -->
+    <aside id="settings-panel" class="settings-panel card" hidden>
+      <div class="section-heading">
+        <h2>按你的素材调整</h2>
+        <button id="settings-close" class="icon-button" type="button" aria-label="关闭偏好设置">×</button>
+      </div>
+      <div class="eyebrow settings-group">MASK</div>
+      <div class="setting-row"><div>遮罩外扩<small>多盖住水印边缘的发光和描边，单位像素</small></div>
+        <input id="set-dilate" type="number" min="0" max="40" step="1"></div>
+      <div class="setting-row"><div>边缘羽化<small>修补区域与原画面过渡的宽度</small></div>
+        <input id="set-feather" type="number" min="0" max="40" step="1"></div>
+      <div class="eyebrow settings-group">OUTPUT</div>
+      <div class="setting-row"><div>成品画质<small>H.264 编码，原音轨直接保留</small></div>
+        <select id="set-crf"><option value="12">接近无损</option><option value="16">高</option><option value="20">标准</option><option value="24">小文件</option></select></div>
+      <div class="eyebrow settings-group">ENGINES</div>
+      <div class="setting-row"><div>MiniMax 采样步数<small>步数越多越细致，也越慢</small></div>
+        <select id="set-steps"><option value="6">6 步（推荐）</option><option value="12">12 步</option><option value="20">20 步</option></select></div>
+      <div class="setting-row"><div>OpenCV 算法<small>仅“无显卡”引擎使用</small></div>
+        <select id="set-opencv"><option value="telea">Telea</option><option value="ns">Navier-Stokes</option></select></div>
+      <div class="setting-row"><div>界面主题</div>
+        <select id="set-theme"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></div>
+      <button id="settings-reset" class="text-button" type="button">恢复默认偏好</button>
+      <p class="small-note">偏好保存在此浏览器。成品保存在项目的 <code>output</code> 文件夹。</p>
+    </aside>
+  </section>
 
-          const thumb = document.createElement('img');
-          thumb.src = cand.preview;
-          thumb.alt = `候选 ${index + 1}`;
+  <section class="queue-section">
+    <div class="section-heading">
+      <h2>去水印任务<span id="job-count" class="count">0</span></h2>
+      <button id="clear-jobs" class="text-button" type="button">清除已结束</button>
+    </div>
+    <div id="job-list"></div>
+    <div id="jobs-empty" class="empty-state">
+      <span class="empty-icon">↓</span>
+      <div><strong>准备好，就开始清理。</strong><p>处理进度、下载和打开成品文件夹都会显示在这里。</p></div>
+    </div>
+  </section>
 
-          wrapper.appendChild(checkbox);
-          wrapper.appendChild(meta);
-          wrapper.appendChild(thumb);
-          candidateListEl.appendChild(wrapper);
-        });
-        updateSelectedField();
-        updateCandidateStatus();
-      }
-
-      function showStatus(el, message, isError = false) {
-        el.textContent = message || "";
-        el.classList.toggle("error", isError);
-      }
-
-      async function fetchFrame(index) {
-        if (!currentSession) return;
-        const overlayParam = currentOverlay ? "true" : "false";
-        const selectedParam = selectedCandidates.length
-          ? `&selected=${encodeURIComponent(JSON.stringify(selectedCandidates))}`
-          : '';
-        const response = await fetch(
-          `/session/${currentSession}/frame/${index}?overlay=${overlayParam}&max_width=960${selectedParam}`
-        );
-        if (!response.ok) {
-          throw new Error("无法获取指定帧预览");
-        }
-        const blob = await response.blob();
-        const url = URL.createObjectURL(blob);
-        isShowingClean = false;
-        showStatus(previewCleanStatus, "");
-        return url;
-      }
-
-      analyzeBtn.addEventListener("click", async () => {
-        const fileInput = document.getElementById("video-input");
-        const file = fileInput.files?.[0];
-        if (!file) {
-          showStatus(uploadStatus, "请先选择一个视频文件。", true);
-          return;
-        }
-        showStatus(uploadStatus, "正在上传并分析，请稍候…");
-        analyzeBtn.disabled = true;
-        try {
-          const formData = new FormData();
-          formData.append("video", file);
-          const response = await fetch("/analyze", {
-            method: "POST",
-            body: formData,
-          });
-          if (!response.ok) {
-            const error = await response.json().catch(() => ({}));
-            throw new Error(error.detail || "自动检测失败，请检查视频。");
-          }
-          const data = await response.json();
-          currentSession = data.session_id;
-          metadata = data.metadata;
-          sessionIdInput.value = currentSession;
-          previewImage.src = data.frame;
-          delete previewImage.dataset.url;
-          heatmapImage.src = data.heatmap;
-          candidates = Array.isArray(data.candidates) ? data.candidates : [];
-          selectedCandidates = candidates.filter((c) => c.selected).map((c) => c.id);
-          if (!selectedCandidates.length && candidates[0]) {
-            selectedCandidates = [candidates[0].id];
-          }
-          renderCandidates();
-          const frames = metadata.frame_count || 0;
-          frameSlider.min = 0;
-          frameSlider.max = Math.max(0, frames - 1);
-          frameSlider.value = 0;
-          frameLabel.textContent = `第 0 帧`;
-          toggleOverlayBtn.textContent = "遮罩：开启";
-          currentOverlay = true;
-          isShowingClean = false;
-          showStatus(previewCleanStatus, "");
-          previewSection.classList.remove("hidden");
-          processSection.classList.remove("hidden");
-          const infoHtml = `
-            <div class="badge">分析完成</div>
-            <p>分辨率：${metadata.width} × ${metadata.height}</p>
-            <p>帧数：${metadata.frame_count}，FPS：${metadata.fps.toFixed(2)}</p>
-            <p>检测到候选区域：${candidates.length} 个，请勾选需要去除的区域。</p>
-          `;
-          metaInfo.innerHTML = infoHtml;
-          showStatus(uploadStatus, "分析完成，可选择候选区域预览效果。");
-          updateSelectedField();
-          updateCandidateStatus();
-        } catch (err) {
-          console.error(err);
-          showStatus(uploadStatus, err.message || "分析失败，请稍后重试。", true);
-          currentSession = null;
-          previewSection.classList.add("hidden");
-          processSection.classList.add("hidden");
-          showStatus(previewCleanStatus, "");
-        } finally {
-          analyzeBtn.disabled = false;
-        }
-      });
-
-      frameSlider.addEventListener("input", async (event) => {
-        const value = Number(event.target.value);
-        frameLabel.textContent = `第 ${value} 帧`;
-        if (!currentSession) return;
-        isShowingClean = false;
-        showStatus(previewCleanStatus, "");
-        try {
-          const url = await fetchFrame(value);
-          const oldUrl = previewImage.dataset.url;
-          if (oldUrl) {
-            URL.revokeObjectURL(oldUrl);
-          }
-          previewImage.dataset.url = url;
-          previewImage.src = url;
-        } catch (err) {
-          console.error(err);
-          showStatus(uploadStatus, err.message || "无法加载预览帧。", true);
-        }
-      });
-
-      backendSelect.addEventListener("change", () => {
-        isShowingClean = false;
-        showStatus(previewCleanStatus, "");
-      });
-
-      [dilateInput, featherInput, radiusInput, inpaintMethodSelect].forEach((el) => {
-        el.addEventListener("input", () => {
-          isShowingClean = false;
-          showStatus(previewCleanStatus, "");
-        });
-      });
-
-      toggleOverlayBtn.addEventListener("click", async () => {
-        currentOverlay = !currentOverlay;
-        toggleOverlayBtn.textContent = currentOverlay ? "遮罩：开启" : "遮罩：关闭";
-        const currentFrame = Number(frameSlider.value);
-        isShowingClean = false;
-        showStatus(previewCleanStatus, "");
-        try {
-          const url = await fetchFrame(currentFrame);
-          const oldUrl = previewImage.dataset.url;
-          if (oldUrl) {
-            URL.revokeObjectURL(oldUrl);
-          }
-          previewImage.dataset.url = url;
-          previewImage.src = url;
-        } catch (err) {
-          console.error(err);
-          showStatus(uploadStatus, err.message || "无法加载预览帧。", true);
-        }
-      });
-
-      previewCleanBtn.addEventListener("click", async () => {
-        if (!currentSession) {
-          showStatus(previewCleanStatus, "请先完成视频分析。", true);
-          return;
-        }
-        if (!selectedCandidates.length) {
-          showStatus(previewCleanStatus, "请至少勾选一个候选区域。", true);
-          return;
-        }
-        previewCleanBtn.disabled = true;
-        showStatus(previewCleanStatus, "正在生成去水印预览…");
-        try {
-          const formData = new FormData();
-          formData.append("session_id", currentSession);
-          formData.append("frame_index", String(frameSlider.value));
-          formData.append("dilate", String(dilateInput.value));
-          formData.append("feather", String(featherInput.value));
-          formData.append("radius", String(radiusInput.value));
-          formData.append("inpaint_method", inpaintMethodSelect.value);
-          formData.append("backend", backendSelect.value);
-          formData.append("max_width", "960");
-          formData.append("selected", JSON.stringify(selectedCandidates));
-          const response = await fetch("/preview", {
-            method: "POST",
-            body: formData,
-          });
-          if (!response.ok) {
-            const error = await response.json().catch(() => ({}));
-            throw new Error(error.detail || "预览失败，请检查参数。");
-          }
-          const blob = await response.blob();
-          const url = URL.createObjectURL(blob);
-          const oldUrl = previewImage.dataset.url;
-          if (oldUrl) {
-            URL.revokeObjectURL(oldUrl);
-          }
-          previewImage.dataset.url = url;
-          previewImage.src = url;
-          isShowingClean = true;
-          showStatus(previewCleanStatus, "已生成去水印预览（当前显示处理后画面）。");
-        } catch (err) {
-          console.error(err);
-          showStatus(previewCleanStatus, err.message || "生成预览失败。", true);
-        } finally {
-          previewCleanBtn.disabled = false;
-        }
-      });
-
-
-      processForm.addEventListener("submit", async (event) => {
-        event.preventDefault();
-        if (!currentSession) {
-          showStatus(processStatus, "请先完成视频分析。", true);
-          return;
-        }
-        if (!selectedCandidates.length) {
-          showStatus(processStatus, "请至少勾选一个候选区域。", true);
-          return;
-        }
-        updateSelectedField();
-        processBtn.disabled = true;
-        showStatus(processStatus, "正在处理中，请耐心等待…");
-        try {
-          const formData = new FormData(processForm);
-          const response = await fetch("/process", {
-            method: "POST",
-            body: formData,
-          });
-          if (!response.ok) {
-            const error = await response.json().catch(() => ({}));
-            throw new Error(error.detail || "处理失败，请调整参数后重试。");
-          }
-          const blob = await response.blob();
-          const disposition = response.headers.get("content-disposition");
-          let filename = "cleaned_video.mp4";
-          if (disposition) {
-            const match = /filename\*=UTF-8''([^;]+)/.exec(disposition);
-            if (match) {
-              filename = decodeURIComponent(match[1]);
-            } else {
-              const simple = /filename="?([^";]+)"?/.exec(disposition);
-              if (simple) {
-                filename = simple[1];
-              }
-            }
-          }
-          const downloadUrl = URL.createObjectURL(blob);
-          const anchor = document.createElement("a");
-          anchor.href = downloadUrl;
-          anchor.download = filename;
-          anchor.click();
-          URL.revokeObjectURL(downloadUrl);
-          showStatus(processStatus, "处理完成，文件已开始下载。");
-        } catch (err) {
-          console.error(err);
-          showStatus(processStatus, err.message || "处理失败。", true);
-        } finally {
-          processBtn.disabled = false;
-        }
-      });
-    </script>
-  </body>
+  <div class="platforms"><span>使用的模型</span>ProPainter<i>·</i>MiniMax-Remover<i>·</i>SAM 2.1<i>·</i>OpenCV</div>
+  <footer><span>Watermark Cleaner v{{VERSION}}</span><span>ProPainter 与 MiniMax-Remover 仅限非商业用途。</span></footer>
+</div>
+<div id="toast" class="toast" role="status" hidden></div>
+<script src="/static/app.js?v={{VERSION}}"></script>
+</body>
 </html>

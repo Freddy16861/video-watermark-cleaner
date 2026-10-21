@@ -1,3 +1,11 @@
+"""Automatic detection of static (fixed-position) watermarks.
+
+Over many frames a moving background averages out while an overlaid watermark does not.
+We score every pixel by temporal stability, contrast and corner prior to find candidate
+regions, then refine each region to the watermark's actual pixels using the temporal
+median frame (watermark stays crisp, background blurs) and persistent edges.
+"""
+
 from __future__ import annotations
 
 import base64
@@ -9,6 +17,10 @@ from typing import List, Sequence
 import cv2
 import numpy as np
 
+from .masking import dilate
+
+ANALYSIS_MAX_WIDTH = 1920
+
 
 @dataclass
 class RegionCandidate:
@@ -17,6 +29,8 @@ class RegionCandidate:
     area: int
     score: float
     mask: np.ndarray
+    refined: bool = False
+    box: tuple[int, int, int, int] = (0, 0, 0, 0)  # proposal box before refinement
 
 
 @dataclass
@@ -24,6 +38,7 @@ class DetectionResult:
     heatmap: np.ndarray
     score_map: np.ndarray
     candidates: List[RegionCandidate]
+    median_frame: np.ndarray  # temporal median, BGR, full size: watermark crisp, motion blurred out
 
 
 def _encode_image(image: np.ndarray, ext: str = ".jpg", quality: int = 85) -> str:
@@ -79,12 +94,13 @@ def _threshold_candidates(
 
             mask = np.zeros((height, width), dtype=np.uint8)
             cv2.drawContours(mask, [contour], -1, 255, thickness=cv2.FILLED)
-            mask = cv2.GaussianBlur(mask, (5, 5), 0)
 
             x, y, w, h = cv2.boundingRect(contour)
             region_scores = score_map[y : y + h, x : x + w]
             region_mask = mask[y : y + h, x : x + w] > 0
-            mean_score = float(region_scores[region_mask].mean()) if region_mask.any() else 0.0
+            # Rank by the region's strongest pixels: a crisp watermark merged into a
+            # larger stable blob should not be diluted by its surroundings.
+            mean_score = float(np.percentile(region_scores[region_mask], 90)) if region_mask.any() else 0.0
 
             candidates.append(
                 RegionCandidate(
@@ -110,7 +126,6 @@ def _threshold_candidates(
         y1 = min(height, y + size)
         mask = np.zeros((height, width), dtype=np.uint8)
         mask[y0:y1, x0:x1] = 255
-        mask = cv2.GaussianBlur(mask, (5, 5), 0)
 
         candidates.append(
             RegionCandidate(
@@ -122,72 +137,149 @@ def _threshold_candidates(
             )
         )
 
-    unique: dict[str, RegionCandidate] = {}
-    for cand in sorted(candidates, key=lambda c: (c.score, c.area), reverse=True):
-        unique[cand.id] = cand
-
-    return list(unique.values())
+    return sorted(candidates, key=lambda c: (c.score, c.area), reverse=True)
 
 
-def detect_static_watermark(video_path: Path, max_frames: int = 90) -> DetectionResult:
+def _fill_holes(binary: np.ndarray) -> np.ndarray:
+    padded = cv2.copyMakeBorder(binary, 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=0)
+    h, w = padded.shape
+    cv2.floodFill(padded, np.zeros((h + 2, w + 2), np.uint8), (0, 0), 255)
+    holes = cv2.bitwise_not(padded[1:-1, 1:-1])
+    return cv2.bitwise_or(binary, holes)
+
+
+def refine_candidate_mask(blob: np.ndarray, median_bgr: np.ndarray, edge_median: np.ndarray) -> np.ndarray | None:
+    """Shrink a blob-shaped candidate to the watermark's own pixels; None if unreliable."""
+    x, y, w, h = cv2.boundingRect((blob > 0).astype(np.uint8))
+    pad = 12
+    H, W = blob.shape
+    x0, y0, x1, y1 = max(0, x - pad), max(0, y - pad), min(W, x + w + pad), min(H, y + h + pad)
+
+    roi = median_bgr[y0:y1, x0:x1].astype(np.float32)
+    k = max(15, (min(w, h) // 2) | 1)
+    background = cv2.medianBlur(median_bgr[y0:y1, x0:x1], min(k, 31)).astype(np.float32)
+    deviation = np.abs(roi - background).max(axis=2)
+    edges = edge_median[y0:y1, x0:x1].astype(np.float32)
+
+    def norm(a: np.ndarray) -> np.ndarray:
+        hi = float(np.percentile(a, 99.5)) or 1.0
+        return np.clip(a / hi, 0, 1)
+
+    feature = (0.6 * norm(deviation) + 0.4 * norm(edges)) * 255
+    feature = feature.astype(np.uint8)
+    _, binary = cv2.threshold(feature, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    binary = cv2.morphologyEx(binary, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
+    binary = _fill_holes(binary)
+
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(binary, connectivity=8)
+    keep = np.zeros_like(binary)
+    for i in range(1, count):
+        if stats[i, cv2.CC_STAT_AREA] >= 12:
+            keep[labels == i] = 255
+
+    refined = np.zeros_like(blob)
+    refined[y0:y1, x0:x1] = keep
+    refined = cv2.bitwise_and(refined, dilate(blob, pad))
+
+    blob_area = int((blob > 0).sum())
+    area = int((refined > 0).sum())
+    if area < 0.03 * blob_area or area > 0.95 * blob_area:
+        return None
+    return refined
+
+
+def _sample_frames(video_path: Path, max_frames: int):
     cap = cv2.VideoCapture(str(video_path))
     if not cap.isOpened():
         raise RuntimeError(f"Unable to open video for detection: {video_path}")
-
     frame_count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 0
-    frame_width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-    frame_height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-
     step = max(1, frame_count // max_frames) if frame_count else 1
-    gray_samples: List[np.ndarray] = []
-
-    frame_index = 0
-    while True:
-        ret, frame = cap.read()
-        if not ret:
-            break
-        if frame_index % step == 0:
-            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY).astype(np.float32) / 255.0
-            gray_samples.append(gray)
-        frame_index += 1
-        if len(gray_samples) >= max_frames:
-            break
-
-    cap.release()
-
-    if not gray_samples:
+    samples: List[np.ndarray] = []
+    index = 0
+    try:
+        while len(samples) < max_frames:
+            ok = cap.grab()
+            if not ok:
+                break
+            if index % step == 0:
+                ok, frame = cap.retrieve()
+                if not ok:
+                    break
+                samples.append(frame)
+            index += 1
+    finally:
+        cap.release()
+    if not samples:
         raise RuntimeError("Video contains no frames for analysis.")
+    return samples
 
-    stack = np.stack(gray_samples, axis=0)
-    mean_frame = stack.mean(axis=0)
-    min_frame = stack.min(axis=0)
-    max_frame = stack.max(axis=0)
-    variance_frame = stack.var(axis=0)
+
+def detect_static_watermark(video_path: Path, max_frames: int = 60) -> DetectionResult:
+    samples = _sample_frames(video_path, max_frames)
+    full_h, full_w = samples[0].shape[:2]
+    scale = min(1.0, ANALYSIS_MAX_WIDTH / full_w)
+    if scale < 1.0:
+        size = (int(full_w * scale), int(full_h * scale))
+        samples = [cv2.resize(f, size, interpolation=cv2.INTER_AREA) for f in samples]
+    frame_height, frame_width = samples[0].shape[:2]
+
+    stack = np.stack(samples)  # N,H,W,3 uint8
+    gray = np.stack([cv2.cvtColor(f, cv2.COLOR_BGR2GRAY) for f in samples])
+    edges = np.stack([
+        cv2.convertScaleAbs(cv2.magnitude(cv2.Sobel(g, cv2.CV_32F, 1, 0), cv2.Sobel(g, cv2.CV_32F, 0, 1)))
+        for g in gray
+    ])
+
+    gray_f = gray.astype(np.float32) / 255.0
+    mean_frame = gray_f.mean(axis=0)
+    variance_frame = gray_f.var(axis=0)
+    range_map = (gray.max(axis=0).astype(np.float32) - gray.min(axis=0)) / 255.0
+    median_bgr = np.median(stack, axis=0).astype(np.uint8)
+    edge_median = np.median(edges, axis=0).astype(np.uint8)
+    del stack, edges, gray_f
 
     contrast = np.abs(mean_frame - 0.5) * 2.0
-    range_map = max_frame - min_frame
     std_map = np.sqrt(variance_frame + 1e-6)
 
     contrast_norm = cv2.normalize(contrast, None, 0.0, 1.0, cv2.NORM_MINMAX)
     range_norm = cv2.normalize(range_map, None, 0.0, 1.0, cv2.NORM_MINMAX)
     std_norm = cv2.normalize(std_map, None, 0.0, 1.0, cv2.NORM_MINMAX)
+    edge_norm = cv2.normalize(cv2.GaussianBlur(edge_median.astype(np.float32), (0, 0), 2.0), None, 0.0, 1.0,
+                              cv2.NORM_MINMAX)
 
     stability = 1.0 - std_norm
     dynamic_penalty = 1.0 - np.minimum(range_norm * 1.1, 1.0)
     corner_weight = _build_corner_weight(frame_height, frame_width)
 
-    score_map = contrast_norm * stability * corner_weight * dynamic_penalty
+    score_map = (contrast_norm + edge_norm) * stability * corner_weight * dynamic_penalty
     score_map = cv2.GaussianBlur(score_map, (0, 0), sigmaX=3.0, sigmaY=3.0)
     score_map = cv2.normalize(score_map, None, 0.0, 1.0, cv2.NORM_MINMAX)
 
     heatmap = cv2.applyColorMap((score_map * 255).astype(np.uint8), cv2.COLORMAP_VIRIDIS)
     candidates = _threshold_candidates(score_map)
 
-    return DetectionResult(
-        heatmap=heatmap,
-        score_map=score_map,
-        candidates=candidates,
-    )
+    for cand in candidates:
+        cand.box = cand.bbox
+        refined = refine_candidate_mask(cand.mask, median_bgr, edge_median)
+        if refined is not None:
+            cand.mask = refined
+            cand.refined = True
+
+    if scale < 1.0:
+        for cand in candidates:
+            cand.mask = cv2.resize(cand.mask, (full_w, full_h), interpolation=cv2.INTER_NEAREST)
+            x, y, w, h = cand.box
+            cand.box = (int(x / scale), int(y / scale), int(w / scale), int(h / scale))
+        heatmap = cv2.resize(heatmap, (full_w, full_h))
+        median_bgr = cv2.resize(median_bgr, (full_w, full_h), interpolation=cv2.INTER_CUBIC)
+        score_map = cv2.resize(score_map, (full_w, full_h))
+
+    for cand in candidates:
+        x, y, w, h = cv2.boundingRect((cand.mask > 0).astype(np.uint8))
+        cand.bbox = (int(x), int(y), int(w), int(h))
+        cand.area = int((cand.mask > 0).sum())
+
+    return DetectionResult(heatmap=heatmap, score_map=score_map, candidates=candidates, median_frame=median_bgr)
 
 
 def encode_preview_image(image: np.ndarray, ext: str = ".jpg", quality: int = 85) -> str:

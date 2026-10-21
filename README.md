@@ -1,99 +1,94 @@
-# 视频水印高级抠除工具 / High-Grade Video Watermark Cleaner
+# 视频去水印 / Video Watermark Cleaner
 
-> 逐帧抠图 + 模板匹配 + 高质量修复，目标是达到接近 Photoshop 的去水印效果。
+本机运行的视频去水印工具：找到水印 → 用视频修复模型参考前后帧把被挡住的画面补回来 → 输出 H.264 成品并保留原音轨。
 
-## 功能特点
-- **模板驱动匹配**：提供一张水印截图（支持透明通道），程序自动在视频每一帧定位。
-- **自适应遮罩**：可自动从模板中推断遮罩，或自备精细遮罩，支持膨胀、羽化等边缘优化。
-- **双通道修复**：先通过 OpenCV inpaint 重建内容，再把非遮罩区域与原帧融合，最大限度保持画质。
-- **音视频重组**：逐帧修复后自动把音频无损合并回成品视频。
-- **日志 & 进度条**：实时了解处理状态，方便调参与定位问题。
+- **去除引擎**
+  - **ProPainter（标准，默认）**：光流传播 + Transformer 视频修复（ICCV 2023）。借助前后帧的真实画面补洞，速度快、前后帧连贯不闪烁。
+  - **MiniMax-Remover（高质量）**：基于 Wan2.1 的视频扩散模型（NeurIPS 2025），6 步采样。适合大块水印、固定机位（前后帧里也看不到背景）的素材，速度较慢。
+  - **OpenCV（无显卡）**：传统逐帧修补，只作没有 NVIDIA 显卡时的兜底。
+- **定位水印**
+  - **自动检测**：多帧统计找出固定位置的水印候选，再用 SAM 2.1 精修出水印的真实轮廓（像素级，不是一整块矩形）。
+  - **拖框 / 点选**：在画面上框住水印，SAM 2.1 自动分割；勾选“随画面移动”后逐帧跟踪移动的水印。
+  - 命令行另支持水印模板图匹配、自备遮罩图。
+- **只动水印区域**：每个水印单独裁出一块（含周围上下文）以原分辨率送进模型，修好后羽化贴回，水印以外的像素完全不变；显存占用低（ProPainter 约 2 GB）。
 
-## 环境安装
+> ⚠️ ProPainter（NTU S-Lab License 1.0）与 MiniMax-Remover（CC BY-NC 4.0）**仅限非商业用途**。请只处理你拥有版权或已获授权的视频。
+
+## 实测效果
+
+720p 实拍素材（81 帧），叠加半透明文字水印 + 不透明圆形台标，与无水印原片对比水印区域的 PSNR（越高越接近原片）：
+
+| 引擎 | 樱桃（镜头移动、水印压在主体上） | 小鸟 | 花丛 | 耗时 | 显存峰值 |
+| --- | --- | --- | --- | --- | --- |
+| 旧版 OpenCV | 22.2 dB | 28.3 dB | 29.1 dB | 5 秒 | — |
+| **ProPainter** | **32.9 dB** | **37.2 dB** | **36.4 dB** | 21–30 秒 | 2.2 GB |
+| MiniMax-Remover | 25.7 dB | 32.7 dB | 33.4 dB | 55–70 秒 | 3.5 GB |
+
+MiniMax 是生成式模型，会“重画”出合理但不完全相同的内容，PSNR 会偏低；肉眼看两者都几乎无痕迹。自动检测 + SAM 精修在三段素材上找到台标的覆盖率 99.7–99.9%，文字水印在两段素材上 100%；第三段（文字压在浅色虚化背景上）需要手动拖框。测试机：RTX 5070 Ti Laptop 12 GB。
+
+## 一键启动（推荐）
+
+双击项目根目录的：
+
+- **`start-server.bat`**：后台启动服务（不留黑窗口），就绪后自动打开 <http://127.0.0.1:8615/>。重复双击会复用已在运行的服务。
+- **`stop-server.bat`**：只停止本项目启动的服务进程。
+
+日志在 `.local-server\web.stdout.log` / `web.stderr.log`。成品保存在 `output\` 文件夹，网页任务列表里可直接播放、下载或“打开文件夹”。
+
+网页用法：拖入视频 → 选引擎（标准 / 高质量 / 无显卡）→「上传并定位水印」→ 勾选自动候选或在画面上拖框 →「预览这一帧」确认 →「开始去水印」。遮罩外扩、羽化、成品画质等在右上角「偏好设置」。
+
+## 首次安装
+
+需要：Windows + Python 3.10+、[ffmpeg](https://www.gyan.dev/ffmpeg/builds/)（加入 PATH）、NVIDIA 显卡（AI 引擎和 SAM 需要；没有显卡只能用 OpenCV 引擎）。
 
 ```bash
 python -m venv .venv
-.\.venv\Scripts\activate          # Windows PowerShell
-pip install -e .
-# 如果需要启用 LaMa 深度修复后端：
-# pip install -e .[lama]
-# （若下载失败，可先执行 `pip install simple-lama-inpainting==0.1.2` 后再安装）
+.venv\Scripts\python -m pip install torch==2.11.0 torchvision --index-url https://download.pytorch.org/whl/cu130
+.venv\Scripts\python -m pip install -r requirements.txt
+.venv\Scripts\python -m pip install -e . --no-deps
+.venv\Scripts\python scripts\setup_models.py
 ```
 
-> 依赖项包含 `opencv-python`、`numpy`、`tqdm`。如果想尝试 `opencv-contrib-python` 的高级修复算法，可自行安装并在代码中扩展。
+- RTX 50 系（Blackwell）必须用 cu128 或更新的 PyTorch；老显卡可换成 `cu126` 等索引。
+- `setup_models.py` 会下载约 3.7 GB：ProPainter 代码与权重（`third_party/`、`models/propainter`）、MiniMax-Remover（`models/minimax-remover`）、SAM 2.1 Large（`models/sam2.1-hiera-large`），都固定版本、不进 git。可只下载一部分：`setup_models.py propainter sam2`。
+- 缺少某个模型时，网页上对应的选项会变灰并提示原因，其他功能照常可用。
 
-请确保系统已安装 `ffmpeg`（并已加入 PATH），用于音频提取与合成。
-
-## 基本用法
+## 命令行
 
 ```bash
-python -m watermark_cleaner.cli ^
-  --input path\to\video.mp4 ^
-  --template path\to\watermark.png ^
-  --output path\to\clean_video.mp4
+# 自动检测固定位置的水印
+.venv\Scripts\python -m watermark_cleaner.cli --input in.mp4 --output out.mp4 --auto
+
+# 框住水印（视频像素坐标 x0,y0,x1,y1），用高质量引擎
+.venv\Scripts\python -m watermark_cleaner.cli --input in.mp4 --output out.mp4 --box 920,25,1160,75 --engine minimax
+
+# 水印会移动：从第 30 帧的框开始逐帧跟踪
+.venv\Scripts\python -m watermark_cleaner.cli --input in.mp4 --output out.mp4 --box 100,80,260,140 --box-frame 30 --track
+
+# 水印模板图（透明通道 = 水印形状），或整帧遮罩图（255 = 水印）
+.venv\Scripts\python -m watermark_cleaner.cli --input in.mp4 --output out.mp4 --template logo.png
+.venv\Scripts\python -m watermark_cleaner.cli --input in.mp4 --output out.mp4 --mask mask.png
 ```
 
-### 可选参数
-- `--mask path\to\mask.png`：若模板没有透明通道，可提供显式二值遮罩（255 表示要抠除的区域）。
-- `--invert-mask`：自动生成遮罩时反转黑白（适合暗色水印）。
-- `--mask-threshold 235`：灰度阈值，调大可让遮罩覆盖更亮的像素。
-- `--dilate 2`：膨胀次数，帮助遮罩覆盖发光边缘或抗锯齿层。
-- `--feather 3`：羽化像素半径，柔化遮罩边缘，避免硬边。
-- `--threshold 0.65`：模板匹配置信度阈值，提升可避免误检（0~1）。
-- `--search-expansion 16`：跟踪时在旧位置周围扩大的像素范围，可加速并稳定匹配。
-- `--detect-every 5`：每隔多少帧执行一次完整匹配（其余帧沿用跟踪结果），越小越稳但更慢。
-- `--radius 3.0`：修复半径，越大越容易覆盖强对比水印，但可能模糊细节。
-- `--inpaint-method telea/navier-stokes`：切换 OpenCV inpaint 策略。
-- `--log debug`：输出更详细日志。
-- `--no-progress`：关闭 tqdm 进度条（适合在 GUI/日志环境运行）。
+常用参数：`--engine propainter|minimax|opencv`、`--dilate`（遮罩外扩像素，默认 3）、`--feather`（羽化，默认 3）、`--crf`（画质，默认 16）、`--minimax-steps`（默认 6）。`--help` 查看全部。
 
-## 工作流程
-1. 载入模板 & 遮罩，预处理（膨胀、羽化）。
-2. 打开视频逐帧读取，按设定频率进行模板匹配（失败时自动回退到上次成功位置）。
-3. 根据匹配坐标生成全帧遮罩，调用 `cv2.inpaint` 修复水印区域。
-4. 将修复结果与未受影响的区域融合，写入临时无音轨视频。
-5. 使用 `ffmpeg` 把原始音频复制到新视频，输出最终成品。
+## 提示
 
-## 启动 Web 应用
+- 水印位置固定时**不要**勾选“随画面移动”：静态遮罩最稳，效果最好；跟踪只用于真正会移动的水印。
+- 有残影：把「遮罩外扩」调大（如 6–8），水印的描边、发光会被一起盖住。
+- 固定机位、水印下方的背景从未露出过：换「高质量」引擎（MiniMax），它会生成合理内容，而不是只能从前后帧借像素。
+- 长视频按时间窗口分段处理，内存和显存不随时长增长；处理在后台排队进行，可以在任务列表里取消。
 
-已内置 FastAPI Web 端，可在浏览器中上传文件并配置参数。
+## 代码结构
 
-```bash
-.\.venv\Scripts\activate
-uvicorn watermark_cleaner.web.app:app --host 0.0.0.0 --port 8000 --reload
-```
+| 模块 | 作用 |
+| --- | --- |
+| `pipeline.py` | 按水印分区裁剪、时间窗口重叠渐变、羽化合成、编码输出 |
+| `engines/` | ProPainter、MiniMax-Remover、OpenCV 三个引擎（统一接口） |
+| `detector.py` | 固定水印自动检测（时序统计 + 轮廓细化） |
+| `tracking.py` | SAM 2.1 框选/点选分割、流式逐帧跟踪、自动候选精修 |
+| `processor.py` | 模板匹配定位 |
+| `video_io.py` | OpenCV 解码、ffmpeg H.264 编码与音轨合并 |
+| `web/` | FastAPI 服务与网页（任务队列见 `jobs.py`、`workflow.py`） |
 
-浏览器打开 `http://127.0.0.1:8000/`，新版本提供自动水印检测及逐帧预览：
-
-1. 上传视频后系统会分析并分割出多个候选区域（无需准备模板）；
-2. 候选区域会罗列在网页上，逐个勾选需要去除的水印区块，可随时取消或重新选择；
-3. 点击“预览去除效果”即可携带当前勾选结果生成去水印预览，确认无误后再导出成品；
-4. 若自动检测没有命中，可配合“遮罩膨胀”“羽化像素”等参数继续微调后再次预览；
-
-> Web 端处理仍会占用本机算力，长视频建议耐心等待；如需集群或后台任务，可将 `WatermarkRemovalPipeline` 托管到 Celery/RQ 等任务队列。
-
-## 提升效果的小提示
-- 自动检测依赖水印在整个视频中保持稳定位置与形状，若素材中水印闪烁或移动，可先剪成稳定片段分别处理。
-- 遮罩内若仍有残影，可适当增大 `遮罩膨胀次数` 或 `修复半径`；若背景复杂，可尝试把羽化调高一些。
-- 处理完成后如果画面略模糊，可减小修复半径或切换为 `Telea` 算法；若出现纹理断裂，可改用 `Navier-Stokes`。
-- 命令行模式仍支持自备模板与遮罩，适用于自动检测效果不理想的场景。
-
-## 常见问题
-- **报错找不到 ffmpeg**：安装后把 ffmpeg 的 `bin` 路径加入环境变量。
-- **匹配失败**：检查模板是否与视频帧一致、是否有透明通道；必要时调低 `--threshold`。
-- **画面有明显涂抹**：尝试使用 `--inpaint-method navier-stokes`，或减小 `--radius` 并增加羽化。
-
-欢迎根据需求继续扩展，如：批量处理、多模板切换、半透明水印的 alpha 拟合、基于深度学习的修复模型等。
-
-
-
-
-## Deploy on Hugging Face Space
-
-1. Copy huggingface_space/app.py into your Space as app.py (replace the existing file).
-2. Replace the Space requirements.txt with huggingface_space/requirements.txt from this repo.
-3. In the Space settings select a GPU runtime (A10 or T4) so the diffusion model and ffmpeg have enough resources.
-4. Restart the Space, upload a <=10s MP4/MOV, paint the watermark mask on the first frame, then click Start Cleaning.
-5. The pipeline reuses the image inpainting model for every frame and remuxes the original audio into the cleaned video.
-
-> Tip: If you hit out-of-memory, lower the guidance scale / steps sliders or downscale the video before uploading.
+`huggingface_space/` 是早期的 Hugging Face Space 原型，未随本次升级维护。

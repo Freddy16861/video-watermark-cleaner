@@ -1,18 +1,19 @@
+"""Template-driven watermark localisation, plus the high-level removal entry point."""
+
 from __future__ import annotations
 
 import logging
-import subprocess
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import Callable, Optional, Tuple
 
 import cv2
 import numpy as np
-from tqdm import tqdm
 
-from .backends import BackendFactory, InpaintBackend, ensure_backend
-from .masking import StaticMaskBundle, resolve_inpaint_flag
-
+from .engines import DEFAULT_ENGINE, create_engine
+from .masking import MaskTrack
+from .pipeline import ProgressFn, remove_watermark
+from .video_io import iter_frames, probe
 
 LOGGER = logging.getLogger(__name__)
 
@@ -23,10 +24,8 @@ class WatermarkNotFoundError(RuntimeError):
 
 @dataclass
 class TemplateBundle:
-    bgr: np.ndarray
     gray: np.ndarray
-    mask: np.ndarray
-    hard_mask: np.ndarray
+    mask: np.ndarray  # binary 0/255, same size as the template
 
 
 def _load_image(path: Path, flags: int) -> np.ndarray:
@@ -36,46 +35,31 @@ def _load_image(path: Path, flags: int) -> np.ndarray:
     return image
 
 
-def load_template(template_path: Path, mask_path: Optional[Path], invert_mask: bool, mask_threshold: int,
-                  dilate_iterations: int, feather: int) -> TemplateBundle:
-    """Load the template image and construct the binary mask used for inpainting."""
+def load_template(template_path: Path, mask_path: Optional[Path] = None, invert_mask: bool = False,
+                  mask_threshold: int = 235) -> TemplateBundle:
+    """Load the template and its mask: explicit mask > alpha channel > brightness threshold."""
     template = _load_image(template_path, cv2.IMREAD_UNCHANGED)
-
+    has_alpha = template.ndim == 3 and template.shape[2] == 4
     if template.ndim == 2:
-        template_bgr = cv2.cvtColor(template, cv2.COLOR_GRAY2BGR)
-    elif template.shape[2] == 4:
-        template_bgr = template[:, :, :3]
+        bgr = cv2.cvtColor(template, cv2.COLOR_GRAY2BGR)
     else:
-        template_bgr = template[:, :, :3]
-
-    gray = cv2.cvtColor(template_bgr, cv2.COLOR_BGR2GRAY)
+        bgr = template[:, :, :3]
+    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
 
     if mask_path:
-        mask_img = _load_image(mask_path, cv2.IMREAD_UNCHANGED)
-        if mask_img.ndim == 3:
-            mask_img = cv2.cvtColor(mask_img, cv2.COLOR_BGR2GRAY)
-        mask = mask_img
-    elif template.shape[-1] if template.ndim == 3 else 1 == 4:
+        mask = _load_image(mask_path, cv2.IMREAD_GRAYSCALE)
+        if mask.shape != gray.shape:
+            mask = cv2.resize(mask, (gray.shape[1], gray.shape[0]), interpolation=cv2.INTER_NEAREST)
+    elif has_alpha:
         mask = template[:, :, 3]
     else:
-        mask_flag = cv2.THRESH_BINARY_INV if invert_mask else cv2.THRESH_BINARY
-        _, mask = cv2.threshold(gray, mask_threshold, 255, mask_flag)
+        flag = cv2.THRESH_BINARY_INV if invert_mask else cv2.THRESH_BINARY
+        _, mask = cv2.threshold(gray, mask_threshold, 255, flag)
 
-    mask = np.clip(mask, 0, 255).astype(np.uint8)
-
-    if dilate_iterations > 0:
-        kernel_size = 2 * dilate_iterations + 1
-        kernel = np.ones((kernel_size, kernel_size), dtype=np.uint8)
-        mask = cv2.dilate(mask, kernel, iterations=1)
-
-    hard_mask = np.where(mask > 0, 255, 0).astype(np.uint8)
-
-    if feather > 0:
-        kernel_size = max(1, 2 * feather + 1)
-        mask = cv2.GaussianBlur(mask.astype(np.float32), (kernel_size, kernel_size), 0)
-        mask = np.clip(mask, 0, 255).astype(np.uint8)
-
-    return TemplateBundle(bgr=template_bgr, gray=gray, mask=mask, hard_mask=hard_mask)
+    mask = np.where(mask > 0, 255, 0).astype(np.uint8)
+    if not mask.any():
+        raise ValueError("模板遮罩为空：请提供遮罩图，或调整 --mask-threshold / --invert-mask。")
+    return TemplateBundle(gray=gray, mask=mask)
 
 
 class TemplateMatcher:
@@ -122,237 +106,93 @@ class TemplateMatcher:
         return roi, (x0, y0)
 
 
-def _ensure_dir(path: Path) -> None:
-    path.mkdir(parents=True, exist_ok=True)
+def _paste_mask(template_mask: np.ndarray, location: Tuple[int, int], height: int, width: int) -> np.ndarray:
+    frame_mask = np.zeros((height, width), np.uint8)
+    th, tw = template_mask.shape
+    x, y = location
+    x0, y0, x1, y1 = max(0, x), max(0, y), min(width, x + tw), min(height, y + th)
+    if x0 < x1 and y0 < y1:
+        frame_mask[y0:y1, x0:x1] = template_mask[y0 - y:y1 - y, x0 - x:x1 - x]
+    return frame_mask
 
 
-def merge_audio(original_video: Path, processed_video: Path, output_video: Path) -> None:
-    command = [
-        "ffmpeg",
-        "-y",
-        "-i",
-        str(processed_video),
-        "-i",
-        str(original_video),
-        "-map",
-        "0:v:0",
-        "-map",
-        "1:a:0?",
-        "-c:v",
-        "copy",
-        "-c:a",
-        "copy",
-        "-shortest",
-        str(output_video),
-    ]
-    LOGGER.debug("Merging audio with command: %s", " ".join(command))
-    try:
-        subprocess.run(command, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    except FileNotFoundError as exc:
-        raise RuntimeError("ffmpeg is required but was not found in PATH.") from exc
-    except subprocess.CalledProcessError as exc:
-        raise RuntimeError(f"ffmpeg failed to merge audio: {exc.stderr.decode(errors='ignore')}") from exc
+def track_from_template(video: Path, bundle: TemplateBundle, threshold: float = 0.65,
+                        search_expansion: int = 16, detection_interval: int = 5) -> MaskTrack:
+    """Locate the template in every frame (re-detecting every `detection_interval` frames)."""
+    info = probe(video)
+    matcher = TemplateMatcher(bundle.gray, threshold, search_expansion)
+    track = MaskTrack(height=info.height, width=info.width)
+    interval = max(1, int(detection_interval))
+    last: Optional[Tuple[int, int]] = None
+    for index, frame in enumerate(iter_frames(video)):
+        if index % interval == 0 or last is None:
+            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+            try:
+                last, score = matcher.locate(gray, last)
+                LOGGER.debug("Frame %d: match score %.3f at %s", index, score, last)
+            except WatermarkNotFoundError as exc:
+                if last is None:
+                    raise WatermarkNotFoundError(f"第 {index} 帧未找到水印：{exc}") from exc
+                LOGGER.warning("Frame %d: %s; reusing last location.", index, exc)
+        track.append(_paste_mask(bundle.mask, last, info.height, info.width))
+    return track
 
 
 class WatermarkRemovalPipeline:
+    """Remove a watermark given either a template image or a full-frame static mask."""
+
     def __init__(
         self,
         input_video: Path,
-        template_path: Path,
         output_path: Path,
+        template_path: Optional[Path] = None,
         mask_path: Optional[Path] = None,
+        frame_mask: Optional[np.ndarray] = None,
         invert_mask: bool = False,
         mask_threshold: int = 235,
-        dilate_iterations: int = 2,
-        feather: int = 3,
-        frame_mask: Optional[np.ndarray] = None,
         match_threshold: float = 0.65,
         search_expansion: int = 16,
         detection_interval: int = 5,
-        inpaint_radius: float = 3.0,
-        inpaint_method: str = "telea",
-        progress: bool = True,
-        backend: str = "opencv",
+        engine: str = DEFAULT_ENGINE,
+        engine_options: Optional[dict] = None,
+        dilate_px: int = 3,
+        feather_px: int = 3,
+        crf: int = 16,
     ) -> None:
         self.input_video = Path(input_video)
-        self.template_path = Path(template_path) if template_path else None
         self.output_path = Path(output_path)
+        self.template_path = Path(template_path) if template_path else None
         self.mask_path = Path(mask_path) if mask_path else None
+        self.frame_mask = frame_mask
         self.invert_mask = invert_mask
         self.mask_threshold = mask_threshold
-        self.dilate_iterations = dilate_iterations
-        self.feather = feather
-        self.frame_mask = frame_mask
         self.match_threshold = match_threshold
         self.search_expansion = search_expansion
-        self.detection_interval = max(1, int(detection_interval))
-        self.inpaint_radius = float(inpaint_radius)
-        self.inpaint_method = inpaint_method.lower()
-        self.progress = progress
-        self.backend_name = ensure_backend(backend)
+        self.detection_interval = detection_interval
+        self.engine_name = engine
+        self.engine_options = engine_options or {}
+        self.dilate_px = dilate_px
+        self.feather_px = feather_px
+        self.crf = crf
 
-        self._template: Optional[TemplateBundle] = None
-        self._matcher: Optional[TemplateMatcher] = None
-        self._static_mask: Optional[StaticMaskBundle] = None
-        self._backend: Optional[InpaintBackend] = None
-
-    def run(self) -> Path:
-        LOGGER.info("Watermark removal started.")
+    def build_track(self) -> MaskTrack:
         if self.template_path:
-            if self.backend_name != "opencv":
-                LOGGER.warning(
-                    "Template-based workflow currently supports only the OpenCV backend; "
-                    "falling back to OpenCV."
-                )
-                self.backend_name = "opencv"
-            self._template = load_template(
-                self.template_path,
-                self.mask_path,
-                self.invert_mask,
-                self.mask_threshold,
-                self.dilate_iterations,
-                self.feather,
-            )
+            bundle = load_template(self.template_path, self.mask_path, self.invert_mask, self.mask_threshold)
+            return track_from_template(self.input_video, bundle, self.match_threshold,
+                                       self.search_expansion, self.detection_interval)
+        if self.frame_mask is not None:
+            return MaskTrack.from_static(self.frame_mask)
+        if self.mask_path:
+            return MaskTrack.from_static(_load_image(self.mask_path, cv2.IMREAD_GRAYSCALE))
+        raise ValueError("需要提供水印模板、整帧遮罩或遮罩图片之一。")
 
-            self._matcher = TemplateMatcher(
-                self._template.gray,
-                self.match_threshold,
-                self.search_expansion,
-            )
-        elif self.frame_mask is not None:
-            factory = BackendFactory(
-                backend_name=self.backend_name,
-                dilate=self.dilate_iterations,
-                feather=self.feather,
-            )
-            self._backend = factory.create_backend()
-            self._static_mask = factory.build_mask(self.frame_mask)
-        else:
-            raise ValueError(
-                "Either template_path or frame_mask must be provided to WatermarkRemovalPipeline."
-            )
-
-        suffix = self.output_path.suffix or ".mp4"
-        temp_video = self.output_path.with_name(f"{self.output_path.stem}_video{suffix}")
-        _ensure_dir(temp_video.parent)
-
-        total_frames = self._process_video(temp_video)
-        LOGGER.info("Processed %s frames.", total_frames)
-
-        final_path = self.output_path
-        merge_audio(self.input_video, temp_video, final_path)
-        temp_video.unlink(missing_ok=True)
-        LOGGER.info("Watermark removal completed. Output saved to %s", final_path)
-        return final_path
-
-    def _process_video(self, temp_video: Path) -> int:
-        cap = cv2.VideoCapture(str(self.input_video))
-        if not cap.isOpened():
-            raise RuntimeError(f"Unable to open input video: {self.input_video}")
-
-        fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
-        width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-        height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-        total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or None
-
-        if self._static_mask is not None:
-            mask_shape = self._static_mask.soft_mask.shape
-            if mask_shape != (height, width):
-                raise ValueError(
-                    f"Static mask shape {mask_shape} does not match video frame size {(height, width)}."
-                )
-
-        fourcc = cv2.VideoWriter_fourcc(*"mp4v")
-        writer = cv2.VideoWriter(str(temp_video), fourcc, fps, (width, height))
-        if not writer.isOpened():
-            cap.release()
-            raise RuntimeError("Unable to open video writer for processed output.")
-
-        pbar = tqdm(total=total_frames, disable=not self.progress, desc="Removing watermark")
+    def run(self, progress: Optional[ProgressFn] = None, cancelled: Optional[Callable[[], bool]] = None) -> Path:
+        LOGGER.info("Watermark removal started.")
+        track = self.build_track()
+        engine = create_engine(self.engine_name, **self.engine_options)
         try:
-            frame_index = 0
-            last_location: Optional[Tuple[int, int]] = None
-            while True:
-                ret, frame = cap.read()
-                if not ret:
-                    break
-
-                processed_frame, last_location = self._process_frame(frame, frame_index, last_location)
-                writer.write(processed_frame)
-
-                frame_index += 1
-                if pbar:
-                    pbar.update(1)
-
-            return frame_index
+            return remove_watermark(self.input_video, self.output_path, track, engine,
+                                    dilate_px=self.dilate_px, feather_px=self.feather_px, crf=self.crf,
+                                    progress=progress, cancelled=cancelled)
         finally:
-            if pbar:
-                pbar.close()
-            writer.release()
-            cap.release()
-
-    def _process_frame(
-        self,
-        frame: np.ndarray,
-        frame_index: int,
-        last_location: Optional[Tuple[int, int]],
-    ) -> Tuple[np.ndarray, Optional[Tuple[int, int]]]:
-        if self._static_mask is not None:
-            assert self._backend is not None
-            processed = self._backend.process_frame(
-                frame,
-                self._static_mask,
-                self.inpaint_radius,
-                self.inpaint_method,
-            )
-            return processed, None
-
-        assert self._template is not None
-        assert self._matcher is not None
-
-        frame_gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-        should_detect = frame_index % self.detection_interval == 0 or last_location is None
-
-        if should_detect:
-            try:
-                location, score = self._matcher.locate(frame_gray, last_location)
-                LOGGER.debug("Frame %d: match score %.3f at %s", frame_index, score, location)
-            except WatermarkNotFoundError as exc:
-                LOGGER.warning("Frame %d: %s; reusing last location.", frame_index, exc)
-                if last_location is None:
-                    raise
-                location = last_location
-        else:
-            location = last_location
-
-        processed = self._inpaint(frame, location)
-        return processed, location
-
-    def _inpaint(self, frame: np.ndarray, location: Tuple[int, int]) -> np.ndarray:
-        assert self._template is not None
-
-        tpl_h, tpl_w = self._template.hard_mask.shape
-        x, y = location
-
-        frame_h, frame_w = frame.shape[:2]
-        x0 = max(0, x)
-        y0 = max(0, y)
-        x1 = min(frame_w, x + tpl_w)
-        y1 = min(frame_h, y + tpl_h)
-
-        if x0 >= x1 or y0 >= y1:
-            LOGGER.warning("Computed mask is outside frame bounds; skipping inpainting for this frame.")
-            return frame
-
-        mask_frame = np.zeros((frame_h, frame_w), dtype=np.uint8)
-        mask_template = self._template.hard_mask[
-            (y0 - y):(y0 - y) + (y1 - y0),
-            (x0 - x):(x0 - x) + (x1 - x0),
-        ]
-        mask_frame[y0:y1, x0:x1] = mask_template
-
-        inpaint_flag = resolve_inpaint_flag(self.inpaint_method)
-        cleaned = cv2.inpaint(frame, mask_frame, self.inpaint_radius, inpaint_flag)
-
-        preserved = np.where(mask_frame[..., None] == 0, frame, cleaned)
-        return preserved.astype(frame.dtype)
+            engine.unload()
