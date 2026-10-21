@@ -1,0 +1,7 @@
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "embedded",
+  "dolt_database": "video_watermark_cleaner",
+  "project_id": "2976ba4b-5656-4381-955b-d86514032a2a"
+}
