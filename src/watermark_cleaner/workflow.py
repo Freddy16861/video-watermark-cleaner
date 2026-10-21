@@ -2,16 +2,39 @@
 
 from __future__ import annotations
 
+import hashlib
 import threading
+from collections import OrderedDict
+from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
+import cv2
 import numpy as np
 
 from .engines import Engine, create_engine
+from .image_io import IMAGE_SUFFIXES, read_image
 from .masking import MaskTrack
 from .session import SessionData
 from .tracking import Prompt, SamTracker
-from .video_io import probe
+from .video_io import probe, read_frame
+
+VIDEO_SUFFIXES = {".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v", ".flv", ".ts"}
+PDF_SUFFIXES = {".pdf"}
+DOCX_SUFFIXES = {".docx"}
+WORD_LEGACY_SUFFIXES = {".doc", ".wps", ".rtf"}   # converted to .docx with Microsoft Word
+
+
+def media_of(suffix: str) -> Optional[str]:
+    suffix = suffix.lower()
+    if suffix in VIDEO_SUFFIXES:
+        return "video"
+    if suffix in IMAGE_SUFFIXES:
+        return "image"
+    if suffix in PDF_SUFFIXES:
+        return "pdf"
+    if suffix in DOCX_SUFFIXES | WORD_LEGACY_SUFFIXES:
+        return "docx"
+    return None
 
 ProgressFn = Callable[[float], None]
 
@@ -101,3 +124,240 @@ def build_track(session: SessionData, object_ids: List[str],
             mask = np.maximum(mask, t.get(i))
         combined.append(mask)
     return combined
+
+
+# -- stills and documents ---------------------------------------------------------------
+
+class _DocumentCache:
+    """Keeps a few parsed PDFs open (parsing a large PDF on every request is slow)."""
+
+    def __init__(self, size: int = 4) -> None:
+        self._items: "OrderedDict[str, object]" = OrderedDict()
+        self._size = size
+        self._guard = threading.Lock()
+
+    def pdf(self, session: SessionData):
+        from .documents.pdf_doc import PdfDocument
+
+        with self._guard:
+            doc = self._items.get(session.session_id)
+            if doc is None:
+                doc = PdfDocument(session.video_path)
+                self._items[session.session_id] = doc
+                while len(self._items) > self._size:
+                    _, old = self._items.popitem(last=False)
+                    old.close()
+            self._items.move_to_end(session.session_id)
+            return doc
+
+
+DOCUMENTS = _DocumentCache()
+
+
+def session_media(session: SessionData) -> str:
+    return session.load_metadata().get("media", "video")
+
+
+def docx_pages_pdf(session: SessionData, ids: Optional[List[str]] = None,
+                   replacements: Optional[Dict[str, bytes]] = None, variant: str = "") -> Path:
+    """Word's own rendering of the document (optionally with watermarks `ids` removed and
+    pictures swapped for `replacements`; `variant` names what produced them), as PDF."""
+    from .documents.docx_doc import DocxDocument, word_export_pdf
+
+    if not ids and not replacements:
+        target = session.directory / "pages_original.pdf"
+        if not target.exists():
+            word_export_pdf(session.video_path, target)
+        return target
+    digest = hashlib.sha1((",".join(sorted(ids or [])) + "|" + variant).encode()).hexdigest()[:12]
+    target = session.directory / f"pages_{digest}.pdf"
+    if not target.exists():
+        cleaned = session.directory / f"clean_{digest}.docx"
+        doc = DocxDocument(session.video_path)
+        try:
+            doc.write_clean(cleaned, set(ids or []), replacements)
+        finally:
+            doc.close()
+        word_export_pdf(cleaned, target)
+    return target
+
+
+def render_pdf_file(path: Path, index: int, dpi: float) -> np.ndarray:
+    import pymupdf
+
+    with pymupdf.open(str(path)) as doc:
+        index = min(max(0, index), len(doc) - 1)
+        pix = doc[index].get_pixmap(dpi=dpi, alpha=False)
+        rgb = np.frombuffer(pix.samples, np.uint8).reshape(pix.height, pix.width, pix.n)[..., :3]
+        return cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+
+
+def load_still(session: SessionData, index: int = 0, keys: Tuple[str, ...] = ()) -> np.ndarray:
+    """The picture the user draws on: a video frame, the image, or a rendered page."""
+    from .documents.pdf_doc import VIEW_DPI
+
+    media = session_media(session)
+    if media == "image":
+        return read_image(session.video_path)[0]
+    if media == "pdf":
+        doc = DOCUMENTS.pdf(session)
+        with doc.lock:
+            return doc.render(min(max(0, index), doc.page_count - 1), keys)
+    if media == "docx":
+        return render_pdf_file(docx_pages_pdf(session, list(keys) or None), index, VIEW_DPI)
+    return read_frame(session.video_path, max(0, index))
+
+
+def split_selection(session: SessionData, object_ids: List[str]) -> Tuple[List[dict], List[dict]]:
+    """(structural document objects, pixel-mask objects) among the selected ids."""
+    objects = {o["id"]: o for o in session.objects()}
+    chosen = [objects[i] for i in object_ids if i in objects]
+    return [o for o in chosen if o.get("kind") == "struct"], [o for o in chosen if o.get("kind") != "struct"]
+
+
+def still_mask(session: SessionData, objects: List[dict], page: int, shape: Tuple[int, int]) -> np.ndarray:
+    """Union of pixel masks that apply to `page`, resized to `shape` (h, w).
+
+    PDF selections are drawn on one page; with `track` on they apply to every page of
+    the same shape (the watermark sits at the same place on each page, scaled with the
+    page). Pages with another aspect ratio (landscape, rotated) are left alone.
+    """
+    h, w = shape
+    mask = np.zeros((h, w), np.uint8)
+    for obj in objects:
+        if not obj.get("track") and int(obj.get("page", 0)) != page:
+            continue
+        m = session.load_mask(obj["id"])
+        if abs(m.shape[1] / m.shape[0] - w / h) > 0.03 * (w / h):
+            continue
+        if m.shape != (h, w):
+            m = cv2.resize(m, (w, h), interpolation=cv2.INTER_NEAREST)
+        mask = np.maximum(mask, m)
+    return mask
+
+
+def raster_pages(objects: List[dict], count: int) -> List[int]:
+    if any(o.get("track") for o in objects):
+        return list(range(count))
+    return sorted({int(o.get("page", 0)) for o in objects if 0 <= int(o.get("page", 0)) < count})
+
+
+# -- automatic finding on stills (Florence-2 + confirmation, see still_detect) --------------
+
+AUTO_PAGE_LIMIT = 12      # scanned pages compared / pictures checked per document
+
+
+def _entry(label: str, finding, mask: np.ndarray, **extra) -> Tuple[dict, np.ndarray]:
+    x, y, w, h = cv2.boundingRect((mask > 0).astype(np.uint8))
+    detail = "AI 识别 · " + ("已确认" if finding.confirmed else "未确认，预览后再决定")
+    entry = {"id": uuid4_hex(), "kind": "auto", "label": label, "detail": detail,
+             "bbox": [int(x), int(y), int(w), int(h)], "area": int((mask > 0).sum()), "score": None,
+             "track": False, "prompt": None, "refined": True, "preselect": bool(finding.confirmed), "page": 0}
+    entry.update(extra)
+    return entry, mask
+
+
+def uuid4_hex() -> str:
+    import uuid
+
+    return uuid.uuid4().hex[:16]
+
+
+def find_on_image(session: SessionData) -> List[Tuple[dict, np.ndarray]]:
+    from .still_detect import find_in_image
+
+    image = read_image(session.video_path)[0]
+    found = []
+    for n, f in enumerate(find_in_image(image), 1):
+        found.append(_entry(f"{f.label} {n}", f, f.mask))
+    return found
+
+
+def find_on_pdf(session: SessionData) -> List[Tuple[dict, np.ndarray]]:
+    """Scanned PDFs: watermarks repeated on the page images. Other PDFs: watermarks inside
+    their pictures (photos, illustrations)."""
+    from .still_detect import find_in_image, find_in_pages
+
+    doc = DOCUMENTS.pdf(session)
+    found = []
+    with doc.lock:
+        scanned = doc.looks_scanned()
+        count = doc.page_count
+        if scanned:
+            pages = [doc.render(i) for i in range(min(count, AUTO_PAGE_LIMIT))]
+        else:
+            pictures = []
+            seen = set()
+            for index in range(min(count, 30)):
+                view = doc.page_size(index)[::-1]
+                for pl in doc.placements(index):
+                    share = (pl.footprint(view) > 0).mean()
+                    if pl.xref in seen or share < 0.02 or min(pl.width, pl.height) < 96:
+                        continue
+                    seen.add(pl.xref)
+                    image, _alpha, _gray = doc.image(pl.xref)
+                    pictures.append((index, pl, view, image))
+                    if len(pictures) >= AUTO_PAGE_LIMIT:
+                        break
+                if len(pictures) >= AUTO_PAGE_LIMIT:
+                    break
+    if scanned:
+        for n, (index, f) in enumerate(find_in_pages(pages), 1):
+            every = f.kind == "repeated" or count > 1
+            found.append(_entry(f"{f.label} {n}", f, f.mask, page=index, track=every))
+        return found
+    for index, pl, view, image in pictures:
+        scale = min(1.0, 1600 / max(image.shape[:2]))
+        small = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1 else image
+        for f in find_in_image(small):
+            local = cv2.resize(f.mask, (pl.width, pl.height), interpolation=cv2.INTER_NEAREST)
+            mask = pl.to_page(local, view)
+            if not (mask > 0).any():
+                continue
+            found.append(_entry(f"第 {index + 1} 页插图里的{f.label}", f, mask, page=index))
+    return found
+
+
+def find_on_docx(session: SessionData) -> List[Tuple[dict, np.ndarray]]:
+    """Watermarks inside the document's pictures (masks are in the picture's own pixels)."""
+    from .documents.docx_doc import DocxDocument
+    from .still_detect import find_in_image
+
+    doc = DocxDocument(session.video_path)
+    try:
+        pictures = [(name, doc.read_part(name)) for name in doc.pictures(AUTO_PAGE_LIMIT)]
+    finally:
+        doc.close()
+    found = []
+    for name, data in pictures:
+        image = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+        for f in find_in_image(image):
+            entry, mask = _entry(f"插图 {Path(name).name} 里的{f.label}", f, f.mask)
+            entry.update({"kind": "media", "key": name})
+            entry["detail"] += " · 修补后放回文档"
+            found.append((entry, mask))
+    return found
+
+
+def docx_replacements(session: SessionData, objects: List[dict], clean: Callable[[np.ndarray, np.ndarray], np.ndarray]
+                      ) -> Dict[str, bytes]:
+    """Cleaned bytes of the pictures that the selected media objects mark."""
+    from .documents.docx_doc import DocxDocument
+    from .image_io import encode_image
+
+    by_part: Dict[str, np.ndarray] = {}
+    for obj in objects:
+        m = session.load_mask(obj["id"])
+        by_part[obj["key"]] = m if obj["key"] not in by_part else np.maximum(by_part[obj["key"]], m)
+    doc = DocxDocument(session.video_path)
+    try:
+        out = {}
+        for name, mask in by_part.items():
+            data = doc.read_part(name)
+            image = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+            if image is None or image.shape[:2] != mask.shape:
+                continue
+            out[name] = encode_image(clean(image, mask), Path(name).suffix)
+        return out
+    finally:
+        doc.close()

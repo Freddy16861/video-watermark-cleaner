@@ -40,6 +40,18 @@ def feather_alpha(mask: np.ndarray, feather: int) -> np.ndarray:
     return np.maximum(alpha, soft)
 
 
+def solidify(mask: np.ndarray, close_px: int = 4) -> np.ndarray:
+    """Close small gaps and fill holes, so a segmentation covers a logo as one solid shape."""
+    binary = (mask > 0).astype(np.uint8) * 255
+    if close_px > 0:
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * close_px + 1, 2 * close_px + 1))
+        binary = cv2.morphologyEx(binary, cv2.MORPH_CLOSE, kernel)
+    padded = cv2.copyMakeBorder(binary, 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=0)
+    h, w = padded.shape
+    cv2.floodFill(padded, np.zeros((h + 2, w + 2), np.uint8), (0, 0), 255)
+    return cv2.bitwise_or(binary, cv2.bitwise_not(padded[1:-1, 1:-1]))
+
+
 def mask_bbox(mask: np.ndarray) -> Optional[BBox]:
     ys, xs = np.nonzero(mask)
     if len(xs) == 0:

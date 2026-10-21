@@ -13,6 +13,7 @@ class OpenCVEngine(Engine):
     name = "opencv"
     label = "OpenCV 快速"
     description = "传统算法逐帧修补，无需显卡；纹理复杂时会糊。"
+    media = ("video", "image")
     spec = EngineSpec(chunk_frames=64, overlap_frames=0, align=1, max_area=10**9, min_side=0)
 
     def __init__(self, method: str = "telea", radius: float = 3.0) -> None:

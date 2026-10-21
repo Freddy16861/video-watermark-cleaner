@@ -19,6 +19,8 @@ PROPAINTER_WEIGHTS = MODELS_DIR / "propainter"
 MINIMAX_CODE = THIRD_PARTY_DIR / "MiniMax-Remover"
 MINIMAX_WEIGHTS = MODELS_DIR / "minimax-remover"
 SAM2_WEIGHTS = MODELS_DIR / "sam2.1-hiera-large"
+LAMA_WEIGHTS = MODELS_DIR / "lama"
+FLORENCE_WEIGHTS = MODELS_DIR / "florence-2-large"
 
 
 def add_to_sys_path(path: Path) -> None:

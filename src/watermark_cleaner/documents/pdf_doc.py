@@ -1,0 +1,667 @@
+"""PDF watermark removal.
+
+Most PDF watermarks are separate objects drawn on top of (or under) the page: a text
+block, an image or a form XObject repeated on every page, often rotated and translucent,
+sometimes tagged as a watermark artifact, put in a "Watermark" layer or added as a
+watermark annotation. Those are found by walking each page's content stream (pikepdf)
+and deleted outright: the rest of the page is byte-for-byte untouched and text stays
+selectable.
+
+Watermarks burnt into scanned page images have no object to delete. Such pages are
+rendered, inpainted like a still image and replaced by the cleaned image.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import math
+import re
+import threading
+from collections import Counter
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
+
+import cv2
+import numpy as np
+
+VIEW_DPI = 144                 # pages are shown, and selections are drawn, at this resolution
+IDENTITY = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+WATERMARK_NAME = re.compile(r"water\s*mark|水印", re.I)
+
+# Operators that put marks on the page. Only these are dropped inside a removed segment;
+# state operators (q/Q, cm, gs, fonts, colours) are kept so later content draws as before.
+_PATH_OPS = {"m", "l", "c", "v", "y", "h", "re"}
+_PAINT_OPS = {"S", "s", "f", "F", "f*", "B", "B*", "b", "b*", "n", "W", "W*", "sh"}
+_SHOW_OPS = {"Tj", "TJ", "'", '"'}
+_DROPPABLE = _PATH_OPS | _PAINT_OPS | _SHOW_OPS | {"Do"}
+
+
+def _pikepdf():
+    try:
+        import pikepdf
+    except ImportError as exc:  # pragma: no cover - dependency hint
+        raise RuntimeError("未安装 pikepdf，请运行 pip install pikepdf pymupdf") from exc
+    return pikepdf
+
+
+def _pymupdf():
+    try:
+        import pymupdf
+    except ImportError as exc:  # pragma: no cover - dependency hint
+        raise RuntimeError("未安装 PyMuPDF，请运行 pip install pikepdf pymupdf") from exc
+    return pymupdf
+
+
+def unavailable_reason() -> Optional[str]:
+    try:
+        import pikepdf  # noqa: F401
+        import pymupdf  # noqa: F401
+    except ImportError:
+        return "未安装 pikepdf / PyMuPDF，请运行 pip install -r requirements.txt"
+    return None
+
+
+# -- content stream analysis ----------------------------------------------------------
+
+def _mul(m1: Sequence[float], m2: Sequence[float]) -> Tuple[float, ...]:
+    a1, b1, c1, d1, e1, f1 = m1
+    a2, b2, c2, d2, e2, f2 = m2
+    return (a1 * a2 + b1 * c2, a1 * b2 + b1 * d2, c1 * a2 + d1 * c2, c1 * b2 + d1 * d2,
+            e1 * a2 + f1 * c2 + e2, e1 * b2 + f1 * d2 + f2)
+
+
+def _diagonal(m: Sequence[float]) -> bool:
+    """True when the matrix draws at a slant (not a multiple of 90 degrees)."""
+    if abs(m[0]) + abs(m[1]) < 1e-9:
+        return False
+    angle = math.degrees(math.atan2(m[1], m[0])) % 90
+    return min(angle, 90 - angle) > 3
+
+
+@dataclass
+class Segment:
+    start: int        # first instruction index (inclusive)
+    end: int          # last instruction index (inclusive)
+    key: str
+    kind: str         # text | image | form | marked
+    slanted: bool = False
+    translucent: bool = False
+
+
+def _inherited(page_obj, name: str):
+    node, depth = page_obj, 0
+    while node is not None and depth < 32:
+        if name in node:
+            return node[name]
+        node = node.get("/Parent")
+        depth += 1
+    return None
+
+
+def _floats(operands) -> Tuple[float, ...]:
+    return tuple(float(v) for v in operands)
+
+
+class _Walker:
+    """Splits one page's instructions into removable segments with stable keys."""
+
+    def __init__(self, pikepdf, resources, xobject_keys: Dict[Tuple[int, int], str]) -> None:
+        self.p = pikepdf
+        self.resources = resources if resources is not None else pikepdf.Dictionary()
+        self.xobject_keys = xobject_keys
+
+    def _lookup(self, category: str, name):
+        group = self.resources.get(category)
+        if group is None:
+            return None
+        return group.get(name)
+
+    def _alpha(self, name) -> Optional[float]:
+        state = self._lookup("/ExtGState", name)
+        if state is None:
+            return None
+        values = [float(state[k]) for k in ("/ca", "/CA") if k in state]
+        return min(values) if values else None
+
+    def _xobject_key(self, xobj) -> str:
+        ident = xobj.objgen
+        if ident in self.xobject_keys and ident != (0, 0):
+            return self.xobject_keys[ident]
+        digest = hashlib.sha1()
+        digest.update(str(xobj.get("/Subtype")).encode())
+        try:
+            digest.update(xobj.read_raw_bytes())
+        except Exception:  # unreadable stream: fall back to identity
+            digest.update(repr(ident).encode())
+        key = "xobj:" + digest.hexdigest()[:16]
+        if ident != (0, 0):
+            self.xobject_keys[ident] = key
+        return key
+
+    def _marked_key(self, operator: str, operands) -> Optional[str]:
+        tag = str(operands[0]) if operands else ""
+        props = operands[1] if len(operands) > 1 else None
+        if props is not None and isinstance(props, self.p.Name):
+            props = self._lookup("/Properties", props)
+        if props is not None and isinstance(props, self.p.Dictionary):
+            if tag == "/Artifact" and str(props.get("/Subtype", "")) == "/Watermark":
+                return "mark:artifact"
+            if tag == "/OC":
+                name = str(props.get("/Name", ""))
+                if WATERMARK_NAME.search(name):
+                    return "mark:layer:" + name
+        if WATERMARK_NAME.search(tag):
+            return "mark:tag:" + tag
+        return None
+
+    def walk(self, instructions) -> List[Segment]:
+        segments: List[Segment] = []
+        ctm, alpha = IDENTITY, 1.0
+        stack: List[Tuple[Tuple[float, ...], float]] = []
+        marked: List[Tuple[int, Optional[str]]] = []
+        text_start: Optional[int] = None
+        parts: List[bytes] = []
+        tm = IDENTITY
+        slanted = translucent = False
+
+        for i, ins in enumerate(instructions):
+            if isinstance(ins, self.p.ContentStreamInlineImage):
+                continue
+            op = str(ins.operator)
+            args = ins.operands
+            if op == "q":
+                stack.append((ctm, alpha))
+            elif op == "Q":
+                if stack:
+                    ctm, alpha = stack.pop()
+            elif op == "cm" and len(args) == 6:
+                ctm = _mul(_floats(args), ctm)
+            elif op == "gs" and args:
+                value = self._alpha(args[0])
+                if value is not None:
+                    alpha = value
+            elif op in ("BDC", "BMC"):
+                marked.append((i, self._marked_key(op, args)))
+            elif op == "EMC":
+                if marked:
+                    start, key = marked.pop()
+                    if key:
+                        segments.append(Segment(start, i, key, "marked"))
+            elif op == "BT":
+                text_start, parts, tm = i, [], IDENTITY
+                slanted = translucent = False
+            elif op == "Tm" and len(args) == 6:
+                tm = _floats(args)
+            elif op in _SHOW_OPS:
+                strings = []
+                for arg in args:
+                    if isinstance(arg, self.p.Array):
+                        strings.extend(bytes(x) for x in arg if isinstance(x, self.p.String))
+                    elif isinstance(arg, self.p.String):
+                        strings.append(bytes(arg))
+                parts.append(b"".join(strings))
+                slanted = slanted or _diagonal(_mul(tm, ctm))
+                translucent = translucent or alpha < 0.99
+            elif op == "ET":
+                if text_start is not None and any(p.strip() for p in parts):
+                    key = "text:" + hashlib.sha1(b"\x00".join(parts)).hexdigest()[:16]
+                    segments.append(Segment(text_start, i, key, "text", slanted, translucent))
+                text_start = None
+            elif op == "Do" and args:
+                xobj = self._lookup("/XObject", args[0])
+                if xobj is None:
+                    continue
+                kind = "image" if str(xobj.get("/Subtype")) == "/Image" else "form"
+                segments.append(Segment(i, i, self._xobject_key(xobj), kind, _diagonal(ctm), alpha < 0.99))
+        return segments
+
+
+def _annot_key(annot) -> Optional[str]:
+    subtype = str(annot.get("/Subtype", ""))
+    if subtype == "/Watermark":
+        return "annot:watermark"
+    if subtype == "/Stamp":
+        return "annot:stamp"
+    return None
+
+
+# -- candidates -------------------------------------------------------------------------
+
+@dataclass
+class Placement:
+    """One raster image drawn on a page."""
+
+    xref: int
+    width: int
+    height: int
+    to_view: np.ndarray   # 2x3 affine: image pixel -> rendered page pixel
+
+    def footprint(self, shape: Tuple[int, int]) -> np.ndarray:
+        corners = np.array([[0, 0], [self.width, 0], [self.width, self.height], [0, self.height]], np.float64)
+        pts = corners @ self.to_view[:, :2].T + self.to_view[:, 2]
+        mask = np.zeros(shape[:2], np.uint8)
+        cv2.fillConvexPoly(mask, np.round(pts).astype(np.int32), 255)
+        return mask
+
+    def to_image(self, view_mask: np.ndarray) -> np.ndarray:
+        """A rendered-page mask in this image's own pixels."""
+        return cv2.warpAffine(view_mask, self.to_view, (self.width, self.height),
+                              flags=cv2.INTER_NEAREST | cv2.WARP_INVERSE_MAP)
+
+    def to_page(self, image_mask: np.ndarray, shape: Tuple[int, int]) -> np.ndarray:
+        """An image-pixel mask on the rendered page."""
+        return cv2.warpAffine(image_mask, self.to_view, (shape[1], shape[0]), flags=cv2.INTER_NEAREST)
+
+
+@dataclass
+class Candidate:
+    key: str
+    kind: str
+    pages: List[int]
+    count: int
+    slanted: bool
+    translucent: bool
+    preselect: bool
+    label: str = ""
+    detail: str = ""
+
+
+@dataclass
+class _Stats:
+    kind: str
+    pages: Set[int] = field(default_factory=set)
+    count: int = 0
+    slanted: bool = False
+    translucent: bool = False
+    size: Tuple[int, int] = (0, 0)
+
+
+class PdfDocument:
+    """One open PDF (pikepdf for editing, PyMuPDF for rendering). Not thread-safe: use `lock`."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = Path(path)
+        self.p = _pikepdf()
+        self.fz = _pymupdf()
+        self.lock = threading.RLock()
+        try:
+            self.pdf = self.p.open(str(self.path))
+        except self.p.PasswordError as exc:
+            raise RuntimeError("这个 PDF 有打开密码，请先解除密码再上传。") from exc
+        self.doc = self.fz.open(str(self.path))
+        self._xobject_keys: Dict[Tuple[int, int], str] = {}
+        self._segments: Dict[int, List[Segment]] = {}
+
+    def close(self) -> None:
+        self.doc.close()
+        self.pdf.close()
+
+    @property
+    def page_count(self) -> int:
+        return len(self.pdf.pages)
+
+    def page_size(self, index: int, dpi: float = VIEW_DPI) -> Tuple[int, int]:
+        rect = self.doc[index].rect
+        return int(round(rect.width * dpi / 72)), int(round(rect.height * dpi / 72))
+
+    # -- structure --------------------------------------------------------------------
+
+    def _instructions(self, page):
+        try:
+            return self.p.parse_content_stream(page)
+        except Exception:
+            return []
+
+    def _walker(self, page) -> _Walker:
+        return _Walker(self.p, _inherited(page.obj, "/Resources"), self._xobject_keys)
+
+    def segments(self, index: int) -> List[Segment]:
+        if index not in self._segments:
+            page = self.pdf.pages[index]
+            self._segments[index] = self._walker(page).walk(self._instructions(page))
+        return self._segments[index]
+
+    def analyze(self, limit: int = 30) -> List[Candidate]:
+        stats: Dict[str, _Stats] = {}
+        n = self.page_count
+        for index, page in enumerate(self.pdf.pages):
+            for seg in self.segments(index):
+                st = stats.setdefault(seg.key, _Stats(seg.kind))
+                st.pages.add(index)
+                st.count += 1
+                st.slanted |= seg.slanted
+                st.translucent |= seg.translucent
+            for annot in page.obj.get("/Annots", []) or []:
+                key = _annot_key(annot)
+                if key:
+                    st = stats.setdefault(key, _Stats("annot"))
+                    st.pages.add(index)
+                    st.count += 1
+
+        candidates: List[Candidate] = []
+        for key, st in stats.items():
+            pages = sorted(st.pages)
+            strong = key.startswith("mark:") or key == "annot:watermark"
+            repeated = n >= 2 and len(pages) >= max(2, math.ceil(0.5 * n))
+            tiled = st.kind == "text" and st.count >= 3 * len(pages) and (st.slanted or st.translucent)
+            styled = st.slanted or st.translucent
+            if not (strong or repeated or styled or key == "annot:stamp"):
+                continue
+            preselect = strong or (styled and (repeated or n == 1 or tiled))
+            candidates.append(Candidate(key, st.kind, pages, st.count, st.slanted, st.translucent, preselect))
+        candidates.sort(key=lambda c: (not c.preselect, -len(c.pages), -c.count))
+        candidates = candidates[:limit]
+        for cand in candidates:
+            self._describe(cand)
+        return candidates
+
+    def _describe(self, cand: Candidate) -> None:
+        page = cand.pages[0]
+        removed = self.removed_text(page, {cand.key})
+        quoted = f"「{removed[:40]}{'…' if len(removed) > 40 else ''}」" if removed else ""
+        names = {
+            "text": "文字", "image": "图片", "form": "图形对象", "marked": "标记为水印的内容", "annot": "批注",
+        }
+        if cand.key == "annot:watermark":
+            label = "水印批注"
+        elif cand.key == "annot:stamp":
+            label = "图章批注"
+        elif cand.key.startswith("mark:layer:"):
+            label = f"水印图层 {cand.key[len('mark:layer:'):].lstrip('/')}"
+        else:
+            label = names.get(cand.kind, "对象")
+        cand.label = f"{label} {quoted}".strip() if cand.kind != "text" or quoted else "不可见文字"
+        tags = []
+        if len(cand.pages) == self.page_count and self.page_count > 1:
+            tags.append("每页都有")
+        else:
+            tags.append(_page_span(cand.pages))
+        if cand.count > len(cand.pages):
+            tags.append(f"共 {cand.count} 处")
+        if cand.slanted:
+            tags.append("斜放")
+        if cand.translucent:
+            tags.append("半透明")
+        if cand.key.startswith("mark:") or cand.key == "annot:watermark":
+            tags.append("文件标注为水印")
+        cand.detail = " · ".join(tags)
+
+    # -- editing ------------------------------------------------------------------------
+
+    def _apply(self, pdf, page, index: int, keys: Set[str]) -> bool:
+        """Remove `keys` from `page` (a page of `pdf`, possibly a copy of page `index`)."""
+        changed = False
+        if any(k.startswith("annot:") for k in keys) and "/Annots" in page.obj:
+            annots = list(page.obj.Annots)
+            kept = [a for a in annots if _annot_key(a) not in keys]
+            if len(kept) != len(annots):
+                page.obj.Annots = self.p.Array(kept)
+                changed = True
+        segments = [s for s in self.segments(index) if s.key in keys]
+        if not segments:
+            return changed
+        instructions = self._instructions(self.pdf.pages[index])
+        drop: Set[int] = set()
+        for seg in segments:
+            for i in range(seg.start, seg.end + 1):
+                ins = instructions[i]
+                if isinstance(ins, self.p.ContentStreamInlineImage) or str(ins.operator) in _DROPPABLE:
+                    drop.add(i)
+        kept = [ins for i, ins in enumerate(instructions) if i not in drop]
+        page.obj.Contents = pdf.make_stream(self.p.unparse_content_stream(kept))
+        return True
+
+    def single_page_pdf(self, index: int, keys: Set[str]) -> Optional[bytes]:
+        """The page with `keys` removed as a one-page PDF, or None if nothing changes."""
+        out = self.p.new()
+        out.pages.append(self.pdf.pages[index])
+        if not self._apply(out, out.pages[0], index, keys):
+            return None
+        buf = io.BytesIO()
+        out.save(buf)
+        return buf.getvalue()
+
+    def _page(self, index: int, keys: Set[str]):
+        data = self.single_page_pdf(index, keys) if keys else None
+        if data is None:
+            return self.doc[index], None
+        doc = self.fz.open("pdf", data)
+        return doc[0], doc
+
+    def removed_text(self, index: int, keys: Set[str]) -> str:
+        page, tmp = self._page(index, keys)
+        if tmp is None:
+            return ""
+        after = Counter(w[4] for w in page.get_text("words"))
+        tmp.close()
+        before = [w[4] for w in self.doc[index].get_text("words")]
+        missing = []
+        for word in before:
+            if after[word] > 0:
+                after[word] -= 1
+            else:
+                missing.append(word)
+        text = " ".join(dict.fromkeys(missing))  # repeated tiles: show each word once
+        return re.sub(r"\s+", " ", text).strip()
+
+    def render(self, index: int, keys: Iterable[str] = (), dpi: float = VIEW_DPI, annots: bool = True) -> np.ndarray:
+        page, tmp = self._page(index, set(keys))
+        try:
+            pix = page.get_pixmap(dpi=dpi, annots=annots, alpha=False)
+            rgb = np.frombuffer(pix.samples, np.uint8).reshape(pix.height, pix.width, pix.n)[..., :3]
+            return cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+        finally:
+            if tmp is not None:
+                tmp.close()
+
+    def removal_mask(self, index: int, keys: Iterable[str], dpi: float = VIEW_DPI) -> np.ndarray:
+        """Pixels that change on page `index` when `keys` are removed (for highlighting)."""
+        keys = set(keys)
+        before = self.render(index, (), dpi)
+        if not keys:
+            return np.zeros(before.shape[:2], np.uint8)
+        after = self.render(index, keys, dpi)
+        if after.shape != before.shape:
+            after = cv2.resize(after, (before.shape[1], before.shape[0]))
+        diff = cv2.absdiff(before, after).max(axis=2)
+        mask = (diff > 12).astype(np.uint8) * 255
+        return cv2.dilate(mask, np.ones((3, 3), np.uint8))
+
+    def looks_scanned(self) -> bool:
+        """Most pages are one big image (a scan or photo of paper)."""
+        scanned = 0
+        sample = range(min(self.page_count, 20))
+        for index in sample:
+            if self.cover_image_dpi(index):
+                scanned += 1
+        return scanned >= max(1, math.ceil(0.6 * len(sample)))
+
+    def cover_image_dpi(self, index: int) -> Optional[float]:
+        page = self.doc[index]
+        area = abs(page.rect)
+        best = None
+        for info in page.get_image_info():
+            x0, y0, x1, y1 = info["bbox"]
+            if (x1 - x0) * (y1 - y0) >= 0.8 * area and x1 > x0:
+                dpi = info["width"] / ((x1 - x0) / 72)
+                best = max(best or 0, dpi)
+        return best
+
+    def raster_dpi(self, index: int) -> int:
+        native = self.cover_image_dpi(index)
+        return int(np.clip(native, 150, 300)) if native else 200
+
+
+    # -- pictures on the page -------------------------------------------------------------
+
+    def placements(self, index: int, dpi: float = VIEW_DPI, doc=None) -> List["Placement"]:
+        """Raster images drawn on page `index`, with their image-pixel → rendered-pixel matrices."""
+        fz = self.fz
+        page = (doc or self.doc)[index]
+        out = []
+        for info in page.get_image_info(xrefs=True):
+            xref = info.get("xref") or 0
+            w, h = int(info["width"]), int(info["height"])
+            if xref <= 0 or w < 2 or h < 2:
+                continue
+            m = (fz.Matrix(1 / w, 0, 0, 1 / h, 0, 0) * fz.Matrix(info["transform"])
+                 * page.rotation_matrix * fz.Matrix(dpi / 72, dpi / 72))
+            out.append(Placement(xref, w, h, np.array([[m.a, m.c, m.e], [m.b, m.d, m.f]], np.float64)))
+        return out
+
+    def image(self, xref: int, doc=None) -> Tuple[np.ndarray, bool, bool]:
+        """(BGR pixels of image `xref`, whether it has a soft mask / alpha, whether it is greyscale)."""
+        pix = self.fz.Pixmap((doc or self.doc), xref)
+        gray = pix.colorspace is not None and pix.colorspace.n == 1
+        has_alpha = bool(pix.alpha) or bool(((doc or self.doc).xref_get_key(xref, "SMask")[1] or "null") != "null")
+        if pix.alpha:
+            pix = self.fz.Pixmap(pix, 0)
+        if pix.colorspace is None or pix.colorspace.n != 3:
+            pix = self.fz.Pixmap(self.fz.csRGB, pix)
+        rgb = np.frombuffer(pix.samples, np.uint8).reshape(pix.height, pix.width, pix.n)[..., :3]
+        return cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR), has_alpha, gray
+
+
+def _page_span(pages: List[int]) -> str:
+    if len(pages) == 1:
+        return f"第 {pages[0] + 1} 页"
+    if pages == list(range(pages[0], pages[-1] + 1)):
+        return f"第 {pages[0] + 1}–{pages[-1] + 1} 页"
+    return f"{len(pages)} 页"
+
+
+# -- output -----------------------------------------------------------------------------
+
+MaskFn = Callable[[int, Tuple[int, int]], Optional[np.ndarray]]  # (page index, (h, w) of the rendered page) -> mask
+CleanFn = Callable[[np.ndarray, np.ndarray], np.ndarray]         # (image, mask) -> cleaned image
+
+
+def write_clean_pdf(
+    document: PdfDocument,
+    output: Path,
+    keys: Set[str],
+    raster_pages: Sequence[int] = (),
+    mask_for: Optional[MaskFn] = None,
+    clean: Optional[CleanFn] = None,
+    progress: Optional[Callable[[str, float], None]] = None,
+    cancelled: Optional[Callable[[], bool]] = None,
+) -> Path:
+    """Remove watermark objects (`keys`) everywhere, then inpaint the pixel masks of `raster_pages`.
+
+    A mask that lies on pictures (a scanned page is one big picture) is mapped into each
+    picture's own pixels, inpainted at its native resolution and the picture is swapped
+    in place: text layer, vector content and file structure stay. Only a mask that
+    reaches beyond the pictures (vector content) makes the page itself a cleaned image.
+    """
+    output = Path(output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    p, fz = document.p, document.fz
+    with document.lock:
+        work = p.open(str(document.path))
+        try:
+            total = document.page_count
+            for index, page in enumerate(work.pages):
+                if cancelled and cancelled():
+                    raise RuntimeError("任务已取消。")
+                if keys:
+                    document._apply(work, page, index, keys)
+                if progress:
+                    progress("删除水印对象", (index + 1) / total)
+            if keys:
+                work.remove_unreferenced_resources()
+            buf = io.BytesIO()
+            work.save(buf)
+        finally:
+            work.close()
+
+        doc = fz.open("pdf", buf.getvalue())
+        try:
+            pages = sorted(set(raster_pages))
+            done: Set[int] = set()
+            for n, index in enumerate(pages, 1):
+                if cancelled and cancelled():
+                    raise RuntimeError("任务已取消。")
+                page = doc[index]
+                view = (int(round(page.rect.height * VIEW_DPI / 72)), int(round(page.rect.width * VIEW_DPI / 72)))
+                mask = mask_for(index, view) if mask_for else None
+                if mask is not None and (mask > 0).any() and clean is not None:
+                    if not _clean_pictures(document, doc, index, mask, clean, done):
+                        dpi = document.raster_dpi(index)
+                        pix = page.get_pixmap(dpi=dpi, annots=False, alpha=False)
+                        rgb = np.frombuffer(pix.samples, np.uint8).reshape(pix.height, pix.width, pix.n)[..., :3]
+                        image = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+                        big = cv2.resize(mask, (image.shape[1], image.shape[0]), interpolation=cv2.INTER_NEAREST)
+                        _replace_with_image(doc, page, clean(image, big))
+                if progress:
+                    progress("修补页面图像", n / len(pages))
+            doc.save(str(output), garbage=3, deflate=True)
+        finally:
+            doc.close()
+    return output
+
+
+def _clean_pictures(document: PdfDocument, doc, index: int, view_mask: np.ndarray, clean: CleanFn,
+                    done: Set[int]) -> bool:
+    """Inpaint the pictures under `view_mask` in place. False (nothing changed) if the mask
+    is not essentially on pictures, or a picture can't be swapped safely (soft mask)."""
+    placements = document.placements(index, VIEW_DPI, doc)
+    marked = view_mask > 0
+    hits = []
+    covered = np.zeros(marked.shape, bool)
+    for pl in placements:
+        footprint = pl.footprint(marked.shape) > 0
+        if (footprint & marked).any():
+            hits.append(pl)
+            covered |= footprint
+    if not hits or (marked & covered).sum() < 0.95 * marked.sum():
+        return False
+    work = []
+    for pl in hits:
+        if pl.xref in done:
+            continue
+        image, has_alpha, gray = document.image(pl.xref, doc)
+        if has_alpha or image.shape[:2] != (pl.height, pl.width):
+            return False
+        local = pl.to_image(view_mask)
+        if (local > 0).any():
+            work.append((pl, image, gray, local))
+    for pl, image, gray, local in work:
+        _swap_image(doc, pl.xref, clean(image, local), gray)
+        done.add(pl.xref)
+    return True
+
+
+def _swap_image(doc, xref: int, image: np.ndarray, gray: bool) -> None:
+    """Overwrite image object `xref` with `image` (same object, same size, so every use of it
+    changes and nothing is left behind). JPEG pictures stay JPEG, others become Flate."""
+    jpeg = "DCTDecode" in (doc.xref_get_key(xref, "Filter")[1] or "")
+    pixels = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if gray else cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+    if jpeg:
+        ok, buf = cv2.imencode(".jpg", cv2.cvtColor(pixels, cv2.COLOR_RGB2BGR) if not gray else pixels,
+                               [cv2.IMWRITE_JPEG_QUALITY, 90])
+        if not ok:
+            raise RuntimeError("无法编码修补后的图片。")
+        doc.update_stream(xref, buf.tobytes(), compress=False)
+        doc.xref_set_key(xref, "Filter", "/DCTDecode")
+    else:
+        doc.update_stream(xref, np.ascontiguousarray(pixels).tobytes(), compress=True)
+    for key, value in (("ColorSpace", "/DeviceGray" if gray else "/DeviceRGB"), ("BitsPerComponent", "8"),
+                       ("DecodeParms", "null"), ("Decode", "null"), ("ImageMask", "null")):
+        doc.xref_set_key(xref, key, value)
+
+
+def _replace_with_image(doc, page, image: np.ndarray) -> None:
+    """Swap the page's drawing for `image` (rendered with the page's rotation applied)."""
+    rotation = page.rotation % 360
+    if rotation:
+        image = np.ascontiguousarray(np.rot90(image, k=rotation // 90))  # back to unrotated orientation
+    ok, buf = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 90])
+    if not ok:
+        raise RuntimeError("无法编码页面图像。")
+    xref = doc.get_new_xref()
+    doc.update_object(xref, "<<>>")
+    doc.update_stream(xref, b" ")
+    page.set_contents(xref)
+    page.insert_image(page.cropbox, stream=buf.tobytes())

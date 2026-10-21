@@ -1,9 +1,16 @@
-"""FastAPI web app: upload → detect / select watermark → preview → background removal job."""
+"""FastAPI web app: upload → detect / select watermark → preview → background removal job.
+
+Handles videos, still images, PDFs and Word documents in one session model: a video frame,
+the image or a rendered page is the "frame" the user selects on; documents additionally
+list watermark objects ("struct") that are deleted from the file instead of inpainted.
+"""
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
+import mimetypes
 import re
 import uuid
 from functools import partial
@@ -20,21 +27,28 @@ from pydantic import BaseModel, Field
 
 from .. import __version__, paths
 from ..detector import detect_static_watermark
-from ..engines import DEFAULT_ENGINE, ENGINES, describe_engines
+from ..engines import DEFAULT_DOCUMENT_ENGINE, DEFAULT_ENGINE, DEFAULT_IMAGE_ENGINE, ENGINES, describe_engines
+from ..image_io import read_image, write_image
 from ..jobs import JobManager
-from ..masking import MaskTrack
-from ..pipeline import preview_frame, remove_watermark
+from ..masking import MaskTrack, solidify
+from ..pipeline import clean_still, preview_frame, remove_watermark
 from ..session import SessionManager
 from ..tracking import Prompt, SamTracker, sharpen_candidates
 from ..tracking import unavailable_reason as sam_unavailable_reason
-from ..video_io import probe, read_frame
-from ..workflow import EnginePool, build_track
+from ..documents.docx_doc import DocxDocument, word_convert_to_docx, word_unavailable_reason
+from ..documents.pdf_doc import PdfDocument, VIEW_DPI, write_clean_pdf
+from ..documents.pdf_doc import unavailable_reason as pdf_unavailable_reason
+from ..video_io import probe
+from ..still_detect import FlorenceDetector
+from ..still_detect import unavailable_reason as detector_unavailable_reason
+from ..workflow import (DOCUMENTS, WORD_LEGACY_SUFFIXES, EnginePool, build_track, docx_pages_pdf, docx_replacements,
+                        find_on_docx, find_on_image, find_on_pdf, load_still, media_of, raster_pages,
+                        render_pdf_file, session_media, split_selection, still_mask)
 
 LOGGER = logging.getLogger(__name__)
 
 WEB_DIR = Path(__file__).parent
 OUTPUT_DIR = paths.PROJECT_ROOT / "output"
-VIDEO_SUFFIXES = {".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v", ".flv", ".ts"}
 
 app = FastAPI(title="Watermark Cleaner", version=__version__)
 app.mount("/static", StaticFiles(directory=WEB_DIR / "static"), name="static")
@@ -43,6 +57,7 @@ SESSIONS = SessionManager()
 JOBS = JobManager()
 ENGINE_POOL = EnginePool()
 SAM_LOCK = asyncio.Lock()
+MEDIA_NAMES = {"video": "视频", "image": "图片", "pdf": "PDF", "docx": "Word 文档"}
 
 
 # -- helpers --------------------------------------------------------------------------
@@ -80,8 +95,21 @@ def _tint(frame: np.ndarray, mask: np.ndarray) -> np.ndarray:
 
 
 def _object_payload(obj: Dict[str, Any]) -> Dict[str, Any]:
-    keys = ("id", "kind", "label", "bbox", "area", "score", "track", "prompt", "refined")
+    keys = ("id", "kind", "label", "bbox", "area", "score", "track", "prompt", "refined",
+            "detail", "pages", "page", "preselect")
     return {k: obj.get(k) for k in keys}
+
+
+def _check_engine(name: str, media: str) -> None:
+    if name not in ENGINES:
+        raise HTTPException(status_code=400, detail=f"未知引擎：{name}")
+    cls = ENGINES[name]
+    need = "video" if media == "video" else "image"
+    if need not in cls.media:
+        raise HTTPException(status_code=400, detail=f"{cls.label} 不能处理{MEDIA_NAMES.get(media, media)}，请换一个引擎。")
+    reason = cls.availability()
+    if reason:
+        raise HTTPException(status_code=400, detail=f"{cls.label} 不可用：{reason}")
 
 
 def _engine_options(name: str, settings: "Settings") -> Dict[str, Any]:
@@ -97,7 +125,7 @@ async def _in_thread(func, *args, **kwargs):
 
 
 def _safe_stem(name: str) -> str:
-    stem = re.sub(r'[\\/:*?"<>|\s]+', "_", Path(name).stem).strip("._") or "video"
+    stem = re.sub(r'[\\/:*?"<>|\s]+', "_", Path(name).stem).strip("._") or "file"
     return stem[:80]
 
 
@@ -159,7 +187,11 @@ async def status() -> Dict[str, Any]:
         "gpu": gpu,
         "engines": describe_engines(),
         "default_engine": DEFAULT_ENGINE,
+        "default_image_engine": DEFAULT_IMAGE_ENGINE,
         "sam": {"unavailable": sam_unavailable_reason()},
+        "detector": {"unavailable": detector_unavailable_reason()},
+        "default_document_engine": DEFAULT_DOCUMENT_ENGINE,
+        "documents": {"pdf": pdf_unavailable_reason(), "word_preview": word_unavailable_reason()},
         "output_dir": str(OUTPUT_DIR),
         "busy": JOBS.busy(),
     }
@@ -168,36 +200,65 @@ async def status() -> Dict[str, Any]:
 # -- sessions ---------------------------------------------------------------------------
 
 @app.post("/api/sessions")
-async def create_session(video: UploadFile = File(...)) -> Dict[str, Any]:
-    original = Path(video.filename or "video.mp4").name
+async def create_session(file: UploadFile = File(...)) -> Dict[str, Any]:
+    original = Path(file.filename or "file").name
     suffix = Path(original).suffix.lower()
-    if suffix not in VIDEO_SUFFIXES:
-        raise HTTPException(status_code=400, detail=f"不支持的文件类型 {suffix or '(无扩展名)'}，请上传视频文件。")
+    media = media_of(suffix)
+    if media is None:
+        raise HTTPException(status_code=400, detail=f"不支持的文件类型 {suffix or '(无扩展名)'}，请上传视频、图片、PDF 或 Word 文档。")
+    if media == "pdf" and pdf_unavailable_reason():
+        raise HTTPException(status_code=400, detail=pdf_unavailable_reason())
+    if suffix in WORD_LEGACY_SUFFIXES and word_unavailable_reason():
+        raise HTTPException(status_code=400, detail=f"{suffix} 需要先用 Word 转成 .docx（{word_unavailable_reason()}），请另存为 .docx 后上传。")
     session = SESSIONS.create()
     target = session.directory / f"input{suffix}"
     async with aiofiles.open(target, "wb") as fh:
-        while chunk := await video.read(1 << 20):
+        while chunk := await file.read(1 << 20):
             await fh.write(chunk)
     try:
-        info = probe(target)
-        if info.frame_count <= 0 or info.width <= 0:
-            raise RuntimeError("视频没有可读取的画面。")
+        if suffix in WORD_LEGACY_SUFFIXES:
+            target = await _in_thread(word_convert_to_docx, target, session.directory / "input.docx")
+        info = await _in_thread(_probe_media, media, target)
     except Exception as exc:
         SESSIONS.cleanup(session.session_id)
-        raise HTTPException(status_code=400, detail=f"无法读取这个视频：{exc}") from exc
-    meta = {
-        "video_filename": target.name,
-        "original_name": original,
-        "info": {"width": info.width, "height": info.height, "fps": info.fps, "frame_count": info.frame_count},
-        "objects": [],
-    }
+        raise HTTPException(status_code=400, detail=f"无法读取这个{MEDIA_NAMES[media]}：{exc}") from exc
+    meta = {"media": media, "video_filename": target.name, "original_name": original, "info": info, "objects": []}
     session.save_metadata(meta)
     return {"session_id": session.session_id, **meta}
+
+
+def _probe_media(media: str, path: Path) -> Dict[str, Any]:
+    if media == "video":
+        info = probe(path)
+        if info.frame_count <= 0 or info.width <= 0:
+            raise RuntimeError("视频没有可读取的画面。")
+        return {"width": info.width, "height": info.height, "fps": info.fps, "frame_count": info.frame_count}
+    if media == "image":
+        image, _alpha = read_image(path)
+        return {"width": image.shape[1], "height": image.shape[0], "fps": 0, "frame_count": 1}
+    if media == "pdf":
+        doc = PdfDocument(path)
+        try:
+            if doc.page_count == 0:
+                raise RuntimeError("PDF 没有页面。")
+            pages = [list(doc.page_size(i)) for i in range(doc.page_count)]
+            return {"width": pages[0][0], "height": pages[0][1], "fps": 0, "frame_count": doc.page_count,
+                    "pages": pages, "scanned": doc.looks_scanned()}
+        finally:
+            doc.close()
+    doc = DocxDocument(path)  # docx: page count is known once Word has rendered it
+    doc.close()
+    return {"width": 0, "height": 0, "fps": 0, "frame_count": 0, "preview": word_unavailable_reason() is None}
 
 
 @app.post("/api/sessions/{session_id}/detect")
 async def detect(session_id: str) -> Dict[str, Any]:
     session = _session(session_id)
+    media = session_media(session)
+    if media == "image":
+        return await _detect_stills(session, media, [])
+    if media in ("pdf", "docx"):
+        return await _detect_document(session, media)
     try:
         result = await _in_thread(detect_static_watermark, session.video_path)
     except Exception as exc:
@@ -225,14 +286,86 @@ async def detect(session_id: str) -> Dict[str, Any]:
             "track": False, "prompt": None, "refined": cand.refined,
         }
         added.append(_object_payload(session.add_object(entry, cand.mask)))
-    return {"objects": added, "sam_used": sam_used}
+    return {"objects": added, "sam_used": sam_used, "info": info}
+
+
+async def _detect_document(session, media: str) -> Dict[str, Any]:
+    """List the watermark objects stored in a PDF / Word file (deleted, not inpainted)."""
+    def analyze() -> List[Dict[str, Any]]:
+        if media == "pdf":
+            doc = DOCUMENTS.pdf(session)
+            with doc.lock:
+                return [{"key": c.key, "label": c.label, "detail": c.detail, "pages": c.pages,
+                         "preselect": c.preselect} for c in doc.analyze()]
+        doc = DocxDocument(session.video_path)
+        try:
+            return [{"key": c.id, "label": c.label, "detail": c.detail, "pages": None,
+                     "preselect": c.preselect} for c in doc.analyze()]
+        finally:
+            doc.close()
+
+    try:
+        found = await _in_thread(analyze)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"分析文档失败：{exc}") from exc
+    meta = session.load_metadata()
+    info = meta.get("info", {})
+    if media == "docx" and info.get("preview"):
+        try:
+            pdf_path = await _in_thread(docx_pages_pdf, session)
+            pages = await _in_thread(_pdf_page_sizes, pdf_path)
+            info.update({"width": pages[0][0], "height": pages[0][1], "frame_count": len(pages), "pages": pages})
+        except Exception as exc:  # removal still works without Word's rendering
+            LOGGER.warning("Word 页面预览失败：%s", exc)
+            info.update({"preview": False, "preview_error": str(exc)})
+    for obj in [o for o in meta.get("objects", []) if o.get("kind") == "struct"]:
+        session.remove_object(obj["id"])
+    meta = session.load_metadata()
+    meta["info"] = info
+    session.save_metadata(meta)
+    added = []
+    for item in found:
+        entry = {"id": hashlib.sha1(item["key"].encode()).hexdigest()[:16], "kind": "struct", "key": item["key"],
+                 "label": item["label"], "detail": item["detail"], "pages": item["pages"],
+                 "preselect": item["preselect"], "bbox": None, "track": False, "prompt": None}
+        added.append(_object_payload(session.add_object(entry)))
+    return await _detect_stills(session, media, added)
+
+
+async def _detect_stills(session, media: str, added: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """AI finding of watermarks drawn into pixels: the image, scanned pages, pictures in documents."""
+    for obj in [o for o in session.objects() if o.get("kind") in ("auto", "media")]:
+        session.remove_object(obj["id"])
+    reason = detector_unavailable_reason()
+    finder = {"image": find_on_image, "pdf": find_on_pdf, "docx": find_on_docx}[media]
+    note = None
+    if reason:
+        note = f"图片里的水印无法自动识别：{reason}。可以在画面上框选。"
+    else:
+        async with SAM_LOCK:
+            try:
+                found = await _in_thread(finder, session)
+            except Exception as exc:  # the document objects found so far are still useful
+                LOGGER.exception("自动识别失败")
+                found, note = [], f"自动识别图片里的水印失败：{exc}"
+        for entry, mask in found:
+            added.append(_object_payload(session.add_object(entry, mask)))
+    return {"objects": added, "sam_used": False, "info": session.load_metadata().get("info"), "note": note}
+
+
+def _pdf_page_sizes(path: Path) -> List[List[int]]:
+    import pymupdf
+
+    with pymupdf.open(str(path)) as doc:
+        return [[int(round(p.rect.width * VIEW_DPI / 72)), int(round(p.rect.height * VIEW_DPI / 72))] for p in doc]
 
 
 @app.get("/api/sessions/{session_id}")
 async def get_session(session_id: str) -> Dict[str, Any]:
     session = _session(session_id)
     meta = session.load_metadata()
-    return {"session_id": session_id, "info": meta.get("info"), "original_name": meta.get("original_name"),
+    return {"session_id": session_id, "media": meta.get("media", "video"), "info": meta.get("info"),
+            "original_name": meta.get("original_name"),
             "objects": [_object_payload(o) for o in meta.get("objects", [])]}
 
 
@@ -240,18 +373,25 @@ async def get_session(session_id: str) -> Dict[str, Any]:
 async def frame_image(session_id: str, frame_index: int, width: int = Query(960),
                       objects: str = Query("", description="逗号分隔的水印区域编号，叠加显示")) -> Response:
     session = _session(session_id)
+    media = session_media(session)
+    index = max(0, frame_index)
     try:
-        frame = await _in_thread(read_frame, session.video_path, max(0, frame_index))
-    except RuntimeError as exc:
+        frame = await _in_thread(load_still, session, index)
+    except (RuntimeError, OSError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     ids = [i for i in objects.split(",") if i]
-    if ids:
-        mask = np.zeros(frame.shape[:2], np.uint8)
-        for object_id in ids:
-            try:
-                mask = np.maximum(mask, session.load_mask(object_id))
-            except KeyError:
-                continue
+    if ids and media != "docx":
+        struct, pixel = split_selection(session, ids)
+        mask = await _in_thread(still_mask, session, pixel, index if media == "pdf" else 0, frame.shape[:2])
+        if struct and media == "pdf":
+            doc = DOCUMENTS.pdf(session)
+
+            def struct_mask() -> np.ndarray:
+                with doc.lock:
+                    return doc.removal_mask(index, {o["key"] for o in struct})
+            removed = await _in_thread(struct_mask)
+            if removed.shape == mask.shape:
+                mask = np.maximum(mask, removed)
         frame = _tint(frame, mask)
     return _jpeg(_resize(frame, width))
 
@@ -264,10 +404,14 @@ async def add_object(session_id: str, req: SegmentRequest) -> Dict[str, Any]:
         raise HTTPException(status_code=400, detail=f"无法使用框选/点选：{reason}")
     if not req.points and not req.box:
         raise HTTPException(status_code=400, detail="请在画面上点一下或拖一个框。")
-    prompt = Prompt(frame_index=req.frame_index,
+    media = session_media(session)
+    if media == "docx":
+        raise HTTPException(status_code=400, detail="Word 文档请在列表里勾选识别出的水印；它们会从文件里直接删除。")
+    page = max(0, req.frame_index) if media == "pdf" else 0
+    prompt = Prompt(frame_index=page if media != "video" else req.frame_index,
                     points=[(p[0], p[1], bool(p[2]) if len(p) > 2 else True) for p in req.points],
                     box=tuple(req.box) if req.box else None)
-    frame = await _in_thread(read_frame, session.video_path, max(0, req.frame_index))
+    frame = await _in_thread(load_still, session, page if media != "video" else max(0, req.frame_index))
     async with SAM_LOCK:
         try:
             tracker = await _in_thread(SamTracker.shared)
@@ -276,12 +420,14 @@ async def add_object(session_id: str, req: SegmentRequest) -> Dict[str, Any]:
             raise HTTPException(status_code=500, detail=f"分割失败：{exc}") from exc
     if not (mask > 0).any():
         raise HTTPException(status_code=422, detail="这个位置没有分割出物体，换个位置或改用拖框试试。")
+    if media != "video":  # stills: a solid shape inpaints cleaner than a ragged one
+        mask = solidify(mask, max(2, min(frame.shape[:2]) // 300))
     x, y, w, h = cv2.boundingRect((mask > 0).astype(np.uint8))
     manual = sum(1 for o in session.objects() if o.get("kind") == "manual") + 1
     entry = {
         "id": uuid.uuid4().hex[:16], "kind": "manual", "label": f"手动选区 {manual}",
         "bbox": [int(x), int(y), int(w), int(h)], "area": int((mask > 0).sum()), "score": None,
-        "track": req.track, "refined": True,
+        "track": req.track if media != "image" else False, "refined": True, "page": page,
         "prompt": {"frame_index": req.frame_index, "points": [list(p) for p in prompt.points],
                    "box": list(prompt.box) if prompt.box else None},
     }
@@ -311,16 +457,70 @@ async def delete_object(session_id: str, object_id: str) -> Dict[str, Any]:
 @app.post("/api/sessions/{session_id}/preview")
 async def preview(session_id: str, req: PreviewRequest) -> Response:
     session = _session(session_id)
-    if req.engine not in ENGINES:
-        raise HTTPException(status_code=400, detail=f"未知引擎：{req.engine}")
-    objects = {o["id"]: o for o in session.objects()}
-    ids = [i for i in req.object_ids if i in objects]
-    if not ids:
+    media = session_media(session)
+    struct, pixel = split_selection(session, req.object_ids)
+    if not struct and not pixel:
         raise HTTPException(status_code=400, detail="请至少选择一个水印区域。")
+    if media == "video":
+        return await _preview_video(session, req, pixel)
+
+    index = max(0, req.frame_index) if media in ("pdf", "docx") else 0
+    if media == "docx":
+        return await _preview_docx(session, req, index, struct, pixel)
+    keys = tuple(sorted(o["key"] for o in struct))
+    try:
+        frame = await _in_thread(load_still, session, index, keys)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"预览失败：{exc}") from exc
+    mask = still_mask(session, pixel, index, frame.shape[:2]) if pixel else None
+    if mask is None or not (mask > 0).any():
+        return _jpeg(frame, 92)
+    _check_engine(req.engine, media)
+    lock = ENGINE_POOL.lock(req.engine)
+    if not lock.acquire(timeout=0.5):
+        raise HTTPException(status_code=409, detail="这个引擎正在处理任务，等任务结束后再预览，或换一个引擎。")
+    try:
+        engine = await _in_thread(ENGINE_POOL.get, req.engine, **_engine_options(req.engine, req.settings))
+        cleaned = await _in_thread(clean_still, frame, mask, engine, req.settings.dilate, req.settings.feather)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"预览失败：{exc}") from exc
+    finally:
+        lock.release()
+    return _jpeg(cleaned, 92)
+
+
+async def _preview_docx(session, req: "PreviewRequest", index: int, struct, pixel) -> Response:
+    """Word's rendering of the cleaned document: watermark elements removed, pictures inpainted."""
+    keys = [o["key"] for o in struct]
+    replacements, variant = None, ""
+    try:
+        if pixel:
+            _check_engine(req.engine, "docx")
+            lock = ENGINE_POOL.lock(req.engine)
+            if not lock.acquire(timeout=0.5):
+                raise HTTPException(status_code=409, detail="这个引擎正在处理任务，等任务结束后再预览，或换一个引擎。")
+            try:
+                engine = await _in_thread(ENGINE_POOL.get, req.engine, **_engine_options(req.engine, req.settings))
+                replacements = await _in_thread(docx_replacements, session, pixel, lambda image, mask: clean_still(
+                    image, mask, engine, req.settings.dilate, req.settings.feather))
+            finally:
+                lock.release()
+            variant = f"{req.engine}|{req.settings.model_dump_json()}|{','.join(sorted(o['id'] for o in pixel))}"
+        path = await _in_thread(docx_pages_pdf, session, keys, replacements, variant)
+        frame = await _in_thread(render_pdf_file, path, index, VIEW_DPI)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"预览失败：{exc}") from exc
+    return _jpeg(frame, 92)
+
+
+async def _preview_video(session, req: "PreviewRequest", pixel: List[Dict[str, Any]]) -> Response:
+    _check_engine(req.engine, "video")
     # Preview a single frame: every selected mask as drawn on its own frame (no tracking).
     mask = np.zeros((1, 1), np.uint8)
-    for object_id in ids:
-        m = session.load_mask(object_id)
+    for obj in pixel:
+        m = session.load_mask(obj["id"])
         mask = m if mask.shape != m.shape else np.maximum(mask, m)
     track = MaskTrack.from_static(mask)
 
@@ -345,31 +545,38 @@ async def preview(session_id: str, req: PreviewRequest) -> Response:
 @app.post("/api/jobs")
 async def create_job(req: JobRequest) -> Dict[str, Any]:
     session = _session(req.session_id)
-    if req.engine not in ENGINES:
-        raise HTTPException(status_code=400, detail=f"未知引擎：{req.engine}")
-    reason = ENGINES[req.engine].availability()
-    if reason:
-        raise HTTPException(status_code=400, detail=f"{ENGINES[req.engine].label} 不可用：{reason}")
-    if not [o for o in session.objects() if o["id"] in req.object_ids]:
+    media = session_media(session)
+    struct, pixel = split_selection(session, req.object_ids)
+    if not struct and not pixel:
         raise HTTPException(status_code=400, detail="请至少选择一个水印区域。")
+    if pixel:
+        _check_engine(req.engine, media)
     meta = session.load_metadata()
-    original = meta.get("original_name", "video.mp4")
+    original = meta.get("original_name", "file")
+    suffix = Path(original).suffix.lower()
+    if media == "video":
+        suffix = ".mp4"
+    elif media == "docx":
+        suffix = ".docx"
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    output = OUTPUT_DIR / f"{_safe_stem(original)}_去水印_{uuid.uuid4().hex[:6]}.mp4"
+    output = OUTPUT_DIR / f"{_safe_stem(original)}_去水印_{uuid.uuid4().hex[:6]}{suffix}"
     settings, engine_name, object_ids = req.settings, req.engine, list(req.object_ids)
 
-    def run(job) -> Path:
+    def engine_for(job):
+        job.update("加载模型", 0)
+        return ENGINE_POOL.get(engine_name, **_engine_options(engine_name, settings))
+
+    def run_video(job) -> Path:
         def mask_progress(label: str, value: float) -> None:
             job.update(label, value)
 
         job.update("准备遮罩", 0)
+        FlorenceDetector.release()  # video engines want the memory
         track = build_track(session, object_ids, progress=mask_progress, cancelled=job.cancelled)
         if any(o.get("track") for o in session.objects() if o["id"] in object_ids):
             SamTracker.release()
-        job.update("加载模型", 0)
-        lock = ENGINE_POOL.lock(engine_name)
-        with lock:
-            engine = ENGINE_POOL.get(engine_name, **_engine_options(engine_name, settings))
+        with ENGINE_POOL.lock(engine_name):
+            engine = engine_for(job)
             job.update("去除水印", 0)
             return remove_watermark(
                 session.video_path, output, track, engine,
@@ -378,7 +585,56 @@ async def create_job(req: JobRequest) -> Dict[str, Any]:
                 cancelled=job.cancelled,
             )
 
-    job = JOBS.submit(original, run)
+    def run_image(job) -> Path:
+        image, alpha = read_image(session.video_path)
+        mask = still_mask(session, pixel, 0, image.shape[:2])
+        with ENGINE_POOL.lock(engine_name):
+            engine = engine_for(job)
+            job.update("去除水印", 0.2)
+            cleaned = clean_still(image, mask, engine, settings.dilate, settings.feather)
+        return write_image(output, cleaned, alpha)
+
+    def run_pdf(job) -> Path:
+        doc = PdfDocument(session.video_path)  # private copy: the cached one keeps serving the page view
+        try:
+            keys = {o["key"] for o in struct}
+            pages = raster_pages(pixel, doc.page_count) if pixel else []
+
+            def mask_for(index: int, shape) -> np.ndarray:
+                return still_mask(session, pixel, index, shape)
+
+            def progress(stage: str, value: float) -> None:
+                job.update(stage, value)
+
+            if not pages:
+                return write_clean_pdf(doc, output, keys, progress=progress, cancelled=job.cancelled)
+            with ENGINE_POOL.lock(engine_name):
+                engine = engine_for(job)
+                return write_clean_pdf(
+                    doc, output, keys, raster_pages=pages, mask_for=mask_for,
+                    clean=lambda image, mask: clean_still(image, mask, engine, settings.dilate, settings.feather),
+                    progress=progress, cancelled=job.cancelled,
+                )
+        finally:
+            doc.close()
+
+    def run_docx(job) -> Path:
+        replacements = None
+        if pixel:
+            with ENGINE_POOL.lock(engine_name):
+                engine = engine_for(job)
+                job.update("修补插图里的水印", 0.2)
+                replacements = docx_replacements(session, pixel, lambda image, mask: clean_still(
+                    image, mask, engine, settings.dilate, settings.feather))
+        job.update("删除水印对象", 0.8)
+        doc = DocxDocument(session.video_path)
+        try:
+            return doc.write_clean(output, {o["key"] for o in struct}, replacements)
+        finally:
+            doc.close()
+
+    runner = {"video": run_video, "image": run_image, "pdf": run_pdf, "docx": run_docx}[media]
+    job = JOBS.submit(original, runner)
     return job.to_dict()
 
 
@@ -407,7 +663,8 @@ async def download(job_id: str, inline: bool = False) -> FileResponse:
     job = JOBS.get(job_id)
     if job is None or job.state != "done" or job.output is None or not job.output.exists():
         raise HTTPException(status_code=404, detail="成品不存在。")
-    return FileResponse(job.output, media_type="video/mp4",
+    media_type = mimetypes.guess_type(job.output.name)[0] or "application/octet-stream"
+    return FileResponse(job.output, media_type=media_type,
                         filename=None if inline else job.output.name,
                         content_disposition_type="inline" if inline else "attachment")
 

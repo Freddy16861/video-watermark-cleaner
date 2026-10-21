@@ -271,6 +271,30 @@ def remove_watermark(
     return writer.close()
 
 
+def clean_still(
+    image: np.ndarray,
+    mask: np.ndarray,
+    engine: Engine,
+    dilate_px: int = 3,
+    feather_px: int = 3,
+    halo_px: int = 3,
+) -> np.ndarray:
+    """Clean one BGR still (an image or a rendered PDF page) through the same crop pipeline.
+
+    Stills are mostly JPEGs, whose chroma subsampling smears a logo's colour a few pixels
+    past its edge; `halo_px` extra dilation keeps that tint out of the inpainted fill.
+    """
+    if mask.shape[:2] != image.shape[:2]:
+        raise ValueError(f"遮罩尺寸 {mask.shape[1]}x{mask.shape[0]} 与图片 {image.shape[1]}x{image.shape[0]} 不一致。")
+    if not (mask > 0).any():
+        return image.copy()
+    results: Dict[int, np.ndarray] = {}
+    h, w = image.shape[:2]
+    process_clip([image], MaskTrack.from_static(mask), engine, w, h,
+                 emit=lambda i, f: results.__setitem__(i, f), dilate_px=dilate_px + halo_px, feather_px=feather_px)
+    return results[0]
+
+
 def preview_frame(
     input_path: Path,
     track: MaskTrack,

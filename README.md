@@ -1,6 +1,15 @@
-# 视频去水印 / Video Watermark Cleaner
+# 去水印 / Watermark Cleaner
 
-本机运行的视频去水印工具：找到水印 → 用视频修复模型参考前后帧把被挡住的画面补回来 → 输出 H.264 成品并保留原音轨。
+本机运行的去水印工具，支持**视频、图片、PDF、Word** 四种文件：
+
+| 文件 | 怎么去 | 成品 |
+| --- | --- | --- |
+| 视频（MP4 / MOV / MKV / WEBM…） | 视频修复模型参考前后帧，把被挡住的画面补回来 | H.264 MP4，保留原音轨 |
+| 图片（PNG / JPG / WEBP / BMP / TIFF） | **自动识别**水印（也可框选），LaMa 图片修复模型补出自然纹理 | 与原图同格式，PNG 保留透明通道 |
+| PDF | 单独存放的水印对象（文字、图片、表单对象、水印图层、水印批注）**直接从文件里删除**；扫描页、插图上印着的水印**自动识别**后按原分辨率就地修补 | 新 PDF；正文、文字层都保留 |
+| Word（.docx；.doc / .wps / .rtf 需本机装有 Word） | 页眉里的文字水印、图片水印（Word / WPS 的「水印」功能生成的）**直接删除**；插图里印着的水印**自动识别**后修补放回 | 新 .docx，其他内容按字节原样保留 |
+
+以下先介绍视频部分，图片 / PDF / Word 见[「图片、PDF、Word」](#图片pdfword)。
 
 - **去除引擎**
   - **ProPainter（标准，默认）**：光流传播 + Transformer 视频修复（ICCV 2023）。借助前后帧的真实画面补洞，速度快、前后帧连贯不闪烁。
@@ -12,7 +21,7 @@
   - 命令行另支持水印模板图匹配、自备遮罩图。
 - **只动水印区域**：每个水印单独裁出一块（含周围上下文）以原分辨率送进模型，修好后羽化贴回，水印以外的像素完全不变；显存占用低（ProPainter 约 2 GB）。
 
-> ⚠️ ProPainter（NTU S-Lab License 1.0）与 MiniMax-Remover（CC BY-NC 4.0）**仅限非商业用途**。请只处理你拥有版权或已获授权的视频。
+> ⚠️ ProPainter（NTU S-Lab License 1.0）与 MiniMax-Remover（CC BY-NC 4.0）**仅限非商业用途**。请只处理你拥有版权或已获授权的文件。
 
 ## 实测效果
 
@@ -35,7 +44,40 @@ MiniMax 是生成式模型，会“重画”出合理但不完全相同的内容
 
 日志在 `.local-server\web.stdout.log` / `web.stderr.log`。成品保存在 `output\` 文件夹，网页任务列表里可直接播放、下载或“打开文件夹”。
 
-网页用法：拖入视频 → 选引擎（标准 / 高质量 / 无显卡）→「上传并定位水印」→ 勾选自动候选或在画面上拖框 →「预览这一帧」确认 →「开始去水印」。遮罩外扩、羽化、成品画质等在右上角「偏好设置」。
+网页用法：拖入文件 → 选引擎 →「上传并定位水印」→ 勾选自动候选或在画面上拖框 →「预览」确认 →「开始去水印」。遮罩外扩、羽化、成品画质等在右上角「偏好设置」。
+
+## 图片、PDF、Word
+
+**图片**：上传后自动识别水印并默认勾选，漏掉的可以在画面上拖框（或点一下）补上，SAM 2.1 找出轮廓；「预览效果」确认后开始。引擎有「AI 修复」（LaMa，默认；有显卡更快，没有也能用 CPU）、「文档净化」（拍的 / 扫的文件，见下）和「快速」（OpenCV）。
+
+**自动识别是怎么做的**（图片、扫描页、文档插图通用，需要 NVIDIA 显卡）：
+
+1. Florence-2（微软开源视觉模型）找出“像水印”的位置。它**每张图都会框出点什么**，干净照片上也会框一朵花，所以不能直接信。
+2. 逐个确认：把框放大后做文字识别，读出真实字母 / 汉字才算水印（绝大多数水印是文字或带文字）；没有文字、又在角落里的只作为「未确认」候选，不默认勾选。
+3. 平铺水印（同一行斜字铺满全图）：从文字识别结果里找同一角度、同样大小的 4 处以上文字，再按它们排出的网格补上被图片边缘截断的那几处。
+4. 用 SAM 2.1 把确认的框抠成水印本身的轮廓，只修补水印像素。
+
+自测（樱桃、花丛 6 张实拍底图 × 5 种水印：角落半透明英文、微博式中文署名、居中斜放大字、不透明台标、平铺斜字；外加 10 张无水印照片）：30 张全部识别出来，平铺水印覆盖 100%，居中大字覆盖 78–100%；10 张干净照片没有一处误判。每张约 0.6 秒，平铺约 2.5 秒。真实素材千差万别，结果仅供参考：识别不到的手动框选；画面里本来就有的文字（招牌、衣服上的字）有可能被当成水印，「水印范围」里看一眼再开始。
+
+**PDF**：上传后自动分析每一页的内容流，列出像水印的对象：
+
+- 文件自己标注成水印的（水印标记内容、名为“水印 / Watermark”的图层、水印批注）——默认勾选；
+- 斜放或半透明、并且在大部分页面上重复（或文档只有一页）的文字、图片、图形对象——默认勾选；只在个别页出现的斜放 / 半透明对象列出但不勾选；
+- 每页都重复出现的对象（页眉 Logo、公司名等）——列出来但**不**默认勾选，需要的话自己勾。
+
+「水印范围」视图用绿色标出删除后会消失的部分，「去除效果」显示删除后的页面。删除只去掉这些对象的绘制指令，正文、排版、字体、链接都不动。
+
+扫描件（每页是一张图片）里的水印没有单独对象可删，会自动识别：在前 3 页上找候选，再看它在其余页面（最多 12 页）上是不是**逐像素出现在同一位置**——扫描 App 后加的水印每页一模一样，而扫进来的内容（哪怕是每页都有的页眉）每张纸都会错开几个像素，这样就能把水印和页眉分开。每页同位置的**黑色**文字可能是没有扫描抖动的页眉，只列出不勾选；只有一两页的扫描件没法对比，找到的候选都不默认勾选。也可以自己在页面上拖框，默认「每一页」都在同一位置处理（只作用于同尺寸、同横竖方向的页面）。
+
+扫描页默认用「**文档净化**」引擎而不是 AI 修复：AI 修复会把压在水印下的正文“重画”成看着像、其实错误的字；文档净化用大窗口中值滤波估出“纸 + 水印”的底色，除掉它，水印变回纸色、下面的黑字原样保留，不透明的台标直接填成纸色。自测（6 页合同扫描件，加居中半透明红色斜字 / 角落蓝色台标，另有一份无水印对照）：两种水印都识别出来，覆盖 100%，修补后正文清楚；斜字边缘偶尔留一点淡痕；无水印对照、带每页页眉也没有误判。
+
+修补直接替换 PDF 里那张图片本身（原分辨率、原 JPEG / 灰度格式，同一个对象），所以 **OCR 文字层、链接、其他内容都不变**，文件大小基本不变。只有框到图片以外的矢量内容时，才把那一页整页转成图片。
+
+不是扫描件的 PDF，会检查里面的插图（每份最多 12 张），插图上的水印同样自动识别、就地修补。
+
+**Word**：上传后找出 Word / WPS「水印」功能生成的文字水印和图片水印（存在页眉里），以及页眉页脚里衬于文字下方的图形、页面背景（后两者不默认勾选）；正文插图（每份最多 12 张）里印着的水印也会自动识别，修补后替换回文档。本机装有 Microsoft Word 时会用 Word 排版出页面预览（每次约几秒）；没有 Word 也能删除，只是看不到预览。.doc / .wps / .rtf 会先用 Word 转成 .docx 再处理，成品是 .docx。
+
+**限制**：PDF 里用矢量路径画出来的水印（文字被转成曲线、且不斜放不透明）目前识别不到，可以在页面上框选（那一页会转成图片）；没有 NVIDIA 显卡时图片类水印不能自动识别，只能框选；带打开密码的 PDF 需要先解除密码。
 
 ## 首次安装
 
@@ -50,7 +92,8 @@ python -m venv .venv
 ```
 
 - RTX 50 系（Blackwell）必须用 cu128 或更新的 PyTorch；老显卡可换成 `cu126` 等索引。
-- `setup_models.py` 会下载约 3.7 GB：ProPainter 代码与权重（`third_party/`、`models/propainter`）、MiniMax-Remover（`models/minimax-remover`）、SAM 2.1 Large（`models/sam2.1-hiera-large`），都固定版本、不进 git。可只下载一部分：`setup_models.py propainter sam2`。
+- `setup_models.py` 会下载约 3.9 GB：ProPainter 代码与权重（`third_party/`、`models/propainter`）、MiniMax-Remover（`models/minimax-remover`）、SAM 2.1 Large（`models/sam2.1-hiera-large`）、LaMa（`models/lama`，约 200 MB，带 MD5 校验）、Florence-2 Large（`models/florence-2-large`，约 1.5 GB，用于自动识别图片里的水印），都固定版本、不进 git。可只下载一部分：`setup_models.py lama florence sam2`。
+- PDF / Word 用到的 PyMuPDF、pikepdf、lxml、pywin32 已在 `requirements.txt` 里；Word 页面预览和 .doc 转换需要本机装有 Microsoft Word。已装过旧版本的，补一句 `pip install -r requirements.txt` 和 `setup_models.py lama florence` 即可。
 - 缺少某个模型时，网页上对应的选项会变灰并提示原因，其他功能照常可用。
 
 ## 命令行
@@ -70,7 +113,25 @@ python -m venv .venv
 .venv\Scripts\python -m watermark_cleaner.cli --input in.mp4 --output out.mp4 --mask mask.png
 ```
 
-常用参数：`--engine propainter|minimax|opencv`、`--dilate`（遮罩外扩像素，默认 3）、`--feather`（羽化，默认 3）、`--crf`（画质，默认 16）、`--minimax-steps`（默认 6）。`--help` 查看全部。
+图片、PDF、Word：
+
+```bash
+# 图片：框住水印（图片像素坐标），默认 LaMa
+.venv\Scripts\python -m watermark_cleaner.cli --input in.jpg --output out.jpg --auto
+.venv\Scripts\python -m watermark_cleaner.cli --input in.jpg --output out.jpg --box 700,640,1060,700
+
+# PDF / Word：先列出找到的水印对象，再删除默认勾选的（likely）、全部（all）或指定编号
+.venv\Scripts\python -m watermark_cleaner.cli --input in.pdf --list
+.venv\Scripts\python -m watermark_cleaner.cli --input in.pdf --output out.pdf --remove 1,3
+.venv\Scripts\python -m watermark_cleaner.cli --input in.docx --output out.docx
+
+# 扫描版 PDF：--auto 自动识别每页重复的水印（默认用文档净化引擎）；
+# 或者用 --box 指定第 1 页按 144 dpi 渲染后的像素坐标，所有同尺寸页面都会修补
+.venv\Scripts\python -m watermark_cleaner.cli --input scan.pdf --output out.pdf --auto
+.venv\Scripts\python -m watermark_cleaner.cli --input scan.pdf --output out.pdf --box 890,1550,1160,1650
+```
+
+常用参数：`--engine propainter|minimax|lama|opencv`、`--dilate`（遮罩外扩像素，默认 3）、`--feather`（羽化，默认 3）、`--crf`（画质，默认 16）、`--minimax-steps`（默认 6）。`--help` 查看全部。
 
 ## 提示
 
@@ -84,7 +145,11 @@ python -m venv .venv
 | 模块 | 作用 |
 | --- | --- |
 | `pipeline.py` | 按水印分区裁剪、时间窗口重叠渐变、羽化合成、编码输出 |
-| `engines/` | ProPainter、MiniMax-Remover、OpenCV 三个引擎（统一接口） |
+| `engines/` | ProPainter、MiniMax-Remover、LaMa、文档净化、OpenCV 五个引擎（统一接口；LaMa、文档净化只用于图片和文档页面） |
+| `still_detect.py` | 图片类水印自动识别：Florence-2 候选 + 文字识别确认 / 跨页逐像素对比、平铺网格补全、SAM 2.1 抠轮廓 |
+| `documents/pdf_doc.py` | PDF 内容流分析（pikepdf）、水印对象删除、插图 / 扫描页就地替换（PyMuPDF） |
+| `documents/docx_doc.py` | Word 页眉水印识别与删除、插图替换（lxml），Word COM 导出预览 / 转换 .doc |
+| `image_io.py` | 图片读写（中文路径、透明通道） |
 | `detector.py` | 固定水印自动检测（时序统计 + 轮廓细化） |
 | `tracking.py` | SAM 2.1 框选/点选分割、流式逐帧跟踪、自动候选精修 |
 | `processor.py` | 模板匹配定位 |

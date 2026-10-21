@@ -62,8 +62,10 @@ class SessionData:
             raise KeyError(object_id)
         return mask
 
-    def add_object(self, entry: Dict[str, Any], mask: np.ndarray) -> Dict[str, Any]:
-        self.save_mask(entry["id"], mask)
+    def add_object(self, entry: Dict[str, Any], mask: Optional[np.ndarray] = None) -> Dict[str, Any]:
+        """Add a watermark object; document objects (deleted structurally) have no mask."""
+        if mask is not None:
+            self.save_mask(entry["id"], mask)
         meta = self.load_metadata()
         meta.setdefault("objects", []).append(entry)
         self.save_metadata(meta)

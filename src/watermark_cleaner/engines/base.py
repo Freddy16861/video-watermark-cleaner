@@ -26,6 +26,7 @@ class Engine:
     name: str = ""
     label: str = ""
     description: str = ""
+    media: tuple = ("video",)  # what it can clean: "video" and/or "image" (single stills)
     spec: EngineSpec
 
     @classmethod

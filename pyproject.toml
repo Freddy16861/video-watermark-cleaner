@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "watermark-cleaner"
-version = "1.0.0"
-description = "Video watermark removal with ProPainter / MiniMax-Remover video inpainting, SAM 2.1 selection and a local web UI."
+version = "1.2.0"
+description = "Watermark removal for videos (ProPainter / MiniMax-Remover), images (LaMa), PDF and Word documents, with SAM 2.1 selection and a local web UI."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
@@ -17,6 +17,10 @@ dependencies = [
     "uvicorn[standard]>=0.30",
     "python-multipart>=0.0.9",
     "aiofiles>=23.2",
+    "pymupdf>=1.24",
+    "pikepdf>=9",
+    "lxml>=5",
+    "pywin32>=306; sys_platform == 'win32'",
 ]
 
 [project.optional-dependencies]

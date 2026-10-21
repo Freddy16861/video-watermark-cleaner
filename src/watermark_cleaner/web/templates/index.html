@@ -24,18 +24,18 @@
   <section class="intro">
     <div class="eyebrow">CLEAN FRAMES, KEEP THE STORY</div>
     <h1>去掉水印，<br>留下画面本身。</h1>
-    <p>上传视频，选中水印，AI 会参考前后帧把被挡住的画面补回来。</p>
+    <p>视频、图片、PDF、Word 都能处理：视频参考前后帧补回画面，图片用 AI 修补，文档里的水印对象直接从文件中删除。</p>
   </section>
 
   <section class="workspace">
-    <!-- Step 1: choose a video -->
+    <!-- Step 1: choose a file -->
     <div id="composer" class="composer card">
-      <div class="composer-top"><span>选择视频</span><span class="shortcut">MP4 · MOV · MKV · WEBM</span></div>
+      <div class="composer-top"><span>选择文件</span><span class="shortcut">视频 · 图片 · PDF · WORD</span></div>
       <label id="drop-zone" class="drop-zone" for="file-input">
-        <input id="file-input" type="file" accept="video/*,.mkv,.flv,.ts" class="sr-only">
+        <input id="file-input" type="file" accept="video/*,.mkv,.flv,.ts,image/*,.pdf,.docx,.doc,.wps,.rtf" class="sr-only">
         <span class="drop-icon" aria-hidden="true">↑</span>
-        <strong id="drop-title">把视频拖到这里，或点击选择</strong>
-        <small id="drop-hint">视频只在这台电脑上处理</small>
+        <strong id="drop-title">把视频、图片、PDF 或 Word 拖到这里，或点击选择</strong>
+        <small id="drop-hint">文件只在这台电脑上处理</small>
       </label>
       <div class="input-tools">
         <span id="file-summary">还没有选择文件</span>
@@ -43,7 +43,7 @@
       </div>
       <div class="download-options">
         <fieldset class="mode-switch" id="engine-switch" aria-label="去除引擎"></fieldset>
-        <label class="quality-label">定位水印
+        <label id="detect-label" class="quality-label">定位水印
           <select id="detect-mode">
             <option value="auto">自动检测</option>
             <option value="manual">我来框选</option>
@@ -57,8 +57,8 @@
     <!-- Step 2: pick the watermark, preview, run -->
     <div id="editor" class="editor card" hidden>
       <div class="editor-head">
-        <div class="result-meta"><span>当前视频</span><span id="video-meta"></span></div>
-        <button id="change-video" class="text-button" type="button">换一个视频</button>
+        <div class="result-meta"><span id="media-kind">当前视频</span><span id="video-meta"></span></div>
+        <button id="change-video" class="text-button" type="button">换一个文件</button>
       </div>
       <h2 id="video-title" class="editor-title"></h2>
 
@@ -68,21 +68,21 @@
           <label><input type="radio" name="tool" value="point"><span>点选</span></label>
         </fieldset>
         <fieldset class="mode-switch" id="view-switch" aria-label="画面">
-          <label><input type="radio" name="view" value="mask" checked><span>水印范围</span></label>
-          <label><input type="radio" name="view" value="original"><span>原画面</span></label>
+          <label id="view-mask"><input type="radio" name="view" value="mask" checked><span>水印范围</span></label>
+          <label><input type="radio" name="view" value="original"><span id="view-original-text">原画面</span></label>
           <label><input type="radio" name="view" value="preview"><span>去除效果</span></label>
         </fieldset>
       </div>
 
       <div id="stage" class="stage">
-        <img id="stage-image" alt="视频画面">
+        <img id="stage-image" alt="当前画面">
         <canvas id="stage-canvas" aria-label="在画面上拖框或点击选择水印"></canvas>
         <div id="stage-busy" class="stage-busy" hidden><span class="spinner"></span><span id="stage-busy-text">处理中…</span></div>
       </div>
 
-      <div class="frame-row">
+      <div id="frame-row" class="frame-row">
         <button id="frame-prev" class="icon-button" type="button" aria-label="上一段">‹</button>
-        <input id="frame-slider" type="range" min="0" max="0" value="0" aria-label="选择帧">
+        <input id="frame-slider" type="range" min="0" max="0" value="0" aria-label="选择帧或页">
         <button id="frame-next" class="icon-button" type="button" aria-label="下一段">›</button>
         <span id="frame-label" class="frame-label">第 0 帧</span>
       </div>
@@ -94,7 +94,7 @@
       <div id="object-list" class="object-list"></div>
       <div id="objects-empty" class="empty-state compact">
         <span class="empty-icon">⌗</span>
-        <div><strong>还没有水印区域。</strong><p>在上面的画面里拖一个框圈住水印，SAM 2.1 会自动找出它的轮廓。</p></div>
+        <div><strong id="objects-empty-title">还没有水印区域。</strong><p id="objects-empty-text">在上面的画面里拖一个框圈住水印，SAM 2.1 会自动找出它的轮廓。</p></div>
       </div>
 
       <div class="editor-actions">
@@ -116,7 +116,7 @@
       <div class="setting-row"><div>边缘羽化<small>修补区域与原画面过渡的宽度</small></div>
         <input id="set-feather" type="number" min="0" max="40" step="1"></div>
       <div class="eyebrow settings-group">OUTPUT</div>
-      <div class="setting-row"><div>成品画质<small>H.264 编码，原音轨直接保留</small></div>
+      <div class="setting-row"><div>视频成品画质<small>H.264 编码，原音轨直接保留</small></div>
         <select id="set-crf"><option value="12">接近无损</option><option value="16">高</option><option value="20">标准</option><option value="24">小文件</option></select></div>
       <div class="eyebrow settings-group">ENGINES</div>
       <div class="setting-row"><div>MiniMax 采样步数<small>步数越多越细致，也越慢</small></div>
@@ -142,8 +142,8 @@
     </div>
   </section>
 
-  <div class="platforms"><span>使用的模型</span>ProPainter<i>·</i>MiniMax-Remover<i>·</i>SAM 2.1<i>·</i>OpenCV</div>
-  <footer><span>Watermark Cleaner v{{VERSION}}</span><span>ProPainter 与 MiniMax-Remover 仅限非商业用途。</span></footer>
+  <div class="platforms"><span>使用的模型</span>ProPainter<i>·</i>MiniMax-Remover<i>·</i>LaMa<i>·</i>Florence-2<i>·</i>SAM 2.1<i>·</i>OpenCV<i>·</i>PyMuPDF</div>
+  <footer><span>Watermark Cleaner v{{VERSION}}</span><span>ProPainter 与 MiniMax-Remover 仅限非商业用途。请只处理你有权处理的文件。</span></footer>
 </div>
 <div id="toast" class="toast" role="status" hidden></div>
 <script src="/static/app.js?v={{VERSION}}"></script>
