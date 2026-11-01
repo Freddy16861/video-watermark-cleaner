@@ -139,7 +139,9 @@ class SamTracker:
                 inputs = self.processor(images=rgb, device=self.device, return_tensors="pt")
                 if i == 0:
                     self._add_prompt(session, prompt, scale, inputs.original_sizes[0])
-                output = self.model(inference_session=session, frame=inputs.pixel_values[0].to(self.dtype))
+                # Explicit index: _prune drops old frames, so the session's default (len of processed
+                # frames) would repeat once pruning starts and the mask would freeze from then on.
+                output = self.model(inference_session=session, frame=inputs.pixel_values[0].to(self.dtype), frame_idx=i)
                 masks = self.processor.post_process_masks(
                     [output.pred_masks], original_sizes=inputs.original_sizes, binarize=False
                 )[0]
