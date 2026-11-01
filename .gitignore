@@ -43,3 +43,6 @@ logs/
 
 # Serena code-intelligence cache
 .serena/
+
+# Intro video project (scripts, footage, renders) stays local
+videointro/

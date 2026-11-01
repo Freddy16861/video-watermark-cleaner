@@ -3,7 +3,7 @@ requires = ["setuptools>=61", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "watermark-cleaner"
+name = "fremover"
 version = "1.2.0"
 description = "Watermark removal for videos (ProPainter / MiniMax-Remover), images (LaMa), PDF and Word documents, with SAM 2.1 selection and a local web UI."
 readme = "README.md"
@@ -39,7 +39,7 @@ ai = [
 ]
 
 [project.scripts]
-watermark-cleaner = "watermark_cleaner.cli:main"
+fremover = "watermark_cleaner.cli:main"
 
 [tool.setuptools]
 package-dir = {"" = "src"}

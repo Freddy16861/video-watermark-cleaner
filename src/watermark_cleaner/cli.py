@@ -17,7 +17,7 @@ from .video_io import probe, read_frame
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="watermark-cleaner",
+        prog="fremover",
         description="Remove watermarks from videos (ProPainter / MiniMax-Remover), images (LaMa), "
                     "PDF and Word documents (watermark objects are deleted from the file).",
         epilog="Videos: locate the watermark with exactly one of --auto, --box, --template or --mask. "

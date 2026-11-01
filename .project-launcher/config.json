@@ -1,5 +1,5 @@
 {
-  "name": "video-watermark-cleaner",
+  "name": "fremover",
   "frontendUrl": "http://127.0.0.1:8615/",
   "requiredFiles": [".venv/Scripts/python.exe", "src/watermark_cleaner/web/app.py"],
   "services": [{
@@ -8,7 +8,7 @@
     "arguments": ["-m", "uvicorn", "watermark_cleaner.web.app:app", "--host", "127.0.0.1", "--port", "8615", "--app-dir", "{root}/src"],
     "port": 8615,
     "url": "http://127.0.0.1:8615/",
-    "marker": "Watermark Cleaner",
+    "marker": "Fremover",
     "environment": {"PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
   }]
 }

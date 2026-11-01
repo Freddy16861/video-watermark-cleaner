@@ -50,7 +50,7 @@ LOGGER = logging.getLogger(__name__)
 WEB_DIR = Path(__file__).parent
 OUTPUT_DIR = paths.PROJECT_ROOT / "output"
 
-app = FastAPI(title="Watermark Cleaner", version=__version__)
+app = FastAPI(title="Fremover", version=__version__)
 app.mount("/static", StaticFiles(directory=WEB_DIR / "static"), name="static")
 
 SESSIONS = SessionManager()

@@ -260,10 +260,10 @@ def clean_video(
         shutil.rmtree(tmp_root, ignore_errors=True)
 
 
-with gr.Blocks(title="Video Watermark Cleaner") as demo:
+with gr.Blocks(title="Fremover") as demo:
     gr.Markdown(
         """
-        # Video Watermark Cleaner
+        # Fremover
         1. Upload a short MP4/MOV clip (about 10 seconds, <=720p recommended).  
         2. Paint the watermark once on the first frame using the brush.  
         3. Click **Start Cleaning** and wait for the processed video.
