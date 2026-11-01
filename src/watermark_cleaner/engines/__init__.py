@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Dict, List, Type
 
+from ..i18n import tr
 from .base import Engine, EngineSpec
 from .document_engine import DocumentEngine
 from .lama_engine import LamaEngine
@@ -23,16 +24,16 @@ def create_engine(name: str, **options) -> Engine:
     try:
         cls = ENGINES[name.lower()]
     except KeyError:
-        raise ValueError(f"未知引擎 '{name}'，可选：{', '.join(ENGINES)}") from None
+        raise ValueError(tr("未知引擎 '{name}'，可选：{options}", name=name, options=", ".join(ENGINES))) from None
     reason = cls.availability()
     if reason:
-        raise RuntimeError(f"{cls.label} 不可用：{reason}")
+        raise RuntimeError(tr("{engine} 不可用：{reason}", engine=tr(cls.label), reason=reason))
     return cls(**options)
 
 
 def describe_engines() -> List[dict]:
     return [
-        {"name": cls.name, "label": cls.label, "description": cls.description,
+        {"name": cls.name, "label": tr(cls.label), "description": tr(cls.description),
          "media": list(cls.media), "unavailable": cls.availability()}
         for cls in ENGINES.values()
     ]

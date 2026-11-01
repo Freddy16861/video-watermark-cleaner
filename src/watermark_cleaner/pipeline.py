@@ -21,6 +21,7 @@ import cv2
 import numpy as np
 
 from .engines import Engine, EngineSpec
+from .i18n import tr
 from .masking import BBox, MaskTrack, dilate, feather_alpha, union_bbox
 from .video_io import H264Writer, iter_frames, probe
 
@@ -92,7 +93,7 @@ def plan_regions(track: MaskTrack, frame_w: int, frame_h: int, spec: EngineSpec,
     """One crop per separate watermark; crops that would overlap are merged into one."""
     boxes = track.regions()
     if not boxes:
-        raise ValueError("遮罩为空：没有需要去除的区域。")
+        raise ValueError(tr("遮罩为空：没有需要去除的区域。"))
     while True:
         regions = [plan_region(b, frame_w, frame_h, spec, dilate_px) for b in boxes]
         merged = False
@@ -138,8 +139,8 @@ def _run_window(engine: Engine, region: Region, frames: List[np.ndarray], masks:
     except Exception as exc:
         if type(exc).__name__ == "OutOfMemoryError":
             raise RuntimeError(
-                f"显存不足（处理区域 {region.work_w}x{region.work_h}，{len(frames)} 帧）。"
-                "可换用 ProPainter 引擎，或减小遮罩范围后重试。"
+                tr("显存不足（处理区域 {w}x{h}，{frames} 帧）。可换用 ProPainter 引擎，或减小遮罩范围后重试。",
+                   w=region.work_w, h=region.work_h, frames=len(frames))
             ) from exc
         raise
     return [_from_work(cv2.cvtColor(o, cv2.COLOR_RGB2BGR), region) for o in out]
@@ -214,7 +215,7 @@ def process_clip(
         weights = _ramp(len(buffer), overlap, fade_in=first > start_index, fade_out=not last)
         for r, region in enumerate(regions):
             if cancelled and cancelled():
-                raise Cancelled("任务已取消。")
+                raise Cancelled(tr("任务已取消。"))
             outs = _run_window(engine, region, buffer, [mask_crop(r, i) for i in indices])
             for idx, out, wgt in zip(indices, outs, weights):
                 prev = acc.get((r, idx))
@@ -255,7 +256,7 @@ def remove_watermark(
 ) -> Path:
     info = probe(input_path)
     if (track.height, track.width) != (info.height, info.width):
-        raise ValueError(f"遮罩尺寸 {track.width}x{track.height} 与视频 {info.width}x{info.height} 不一致。")
+        raise ValueError(tr("遮罩尺寸 {mw}x{mh} 与视频 {w}x{h} 不一致。", mw=track.width, mh=track.height, w=info.width, h=info.height))
     writer = H264Writer(output_path, info.width, info.height, info.fps, audio_source=input_path, crf=crf)
     try:
         count = process_clip(
@@ -285,7 +286,7 @@ def clean_still(
     past its edge; `halo_px` extra dilation keeps that tint out of the inpainted fill.
     """
     if mask.shape[:2] != image.shape[:2]:
-        raise ValueError(f"遮罩尺寸 {mask.shape[1]}x{mask.shape[0]} 与图片 {image.shape[1]}x{image.shape[0]} 不一致。")
+        raise ValueError(tr("遮罩尺寸 {mw}x{mh} 与图片 {w}x{h} 不一致。", mw=mask.shape[1], mh=mask.shape[0], w=image.shape[1], h=image.shape[0]))
     if not (mask > 0).any():
         return image.copy()
     results: Dict[int, np.ndarray] = {}
@@ -313,7 +314,7 @@ def preview_frame(
         if len(frames) >= window:
             break
     if not frames:
-        raise RuntimeError("读取预览帧失败。")
+        raise RuntimeError(tr("读取预览帧失败。"))
     results: Dict[int, np.ndarray] = {}
     process_clip(frames, track, engine, info.width, info.height,
                  emit=lambda i, f: results.__setitem__(i, f), start_index=start,

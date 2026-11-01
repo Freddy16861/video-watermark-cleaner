@@ -10,6 +10,7 @@ from __future__ import annotations
 import numpy as np
 
 from .. import paths
+from ..i18n import tr
 from ..masking import dilate
 from .base import Engine, EngineSpec, cuda_unavailable_reason
 
@@ -41,10 +42,10 @@ class ProPainterEngine(Engine):
         if reason:
             return reason
         if not (paths.PROPAINTER_CODE / "model" / "propainter.py").exists():
-            return "缺少 ProPainter 代码，请运行 scripts/setup_models.py propainter"
+            return tr("缺少 ProPainter 代码，请运行 scripts/setup_models.py propainter")
         missing = [f for f in WEIGHT_FILES if not (paths.PROPAINTER_WEIGHTS / f).exists()]
         if missing:
-            return f"缺少权重 {', '.join(missing)}，请运行 scripts/setup_models.py propainter"
+            return tr("缺少权重 {files}，请运行 scripts/setup_models.py propainter", files=", ".join(missing))
         return None
 
     def load(self) -> None:

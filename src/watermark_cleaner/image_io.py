@@ -8,6 +8,8 @@ from typing import Optional, Tuple
 import cv2
 import numpy as np
 
+from .i18n import tr
+
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"}
 
 
@@ -16,7 +18,7 @@ def read_image(path: Path) -> Tuple[np.ndarray, Optional[np.ndarray]]:
     data = np.fromfile(str(path), dtype=np.uint8)
     bgr = cv2.imdecode(data, cv2.IMREAD_COLOR)
     if bgr is None:
-        raise RuntimeError(f"无法读取图片：{Path(path).name}")
+        raise RuntimeError(tr("无法读取图片：{name}", name=Path(path).name))
     alpha = None
     raw = cv2.imdecode(data, cv2.IMREAD_UNCHANGED)
     if raw is not None and raw.ndim == 3 and raw.shape[2] == 4 and raw.shape[:2] == bgr.shape[:2]:
@@ -37,7 +39,7 @@ def encode_image(image: np.ndarray, suffix: str, alpha: Optional[np.ndarray] = N
         params = [cv2.IMWRITE_WEBP_QUALITY, 101 if quality >= 100 else quality]
     ok, buf = cv2.imencode(suffix, image, params)
     if not ok:
-        raise RuntimeError(f"无法编码 {suffix} 图片。")
+        raise RuntimeError(tr("无法编码 {suffix} 图片。", suffix=suffix))
     return buf.tobytes()
 
 

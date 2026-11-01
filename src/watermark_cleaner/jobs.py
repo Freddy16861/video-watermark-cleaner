@@ -12,6 +12,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
+from .i18n import get_language, set_language, tr
+
 LOGGER = logging.getLogger(__name__)
 
 
@@ -28,6 +30,7 @@ class Job:
     created: float = field(default_factory=time.time)
     finished: Optional[float] = None
     cancel_requested: bool = False
+    lang: str = field(default_factory=get_language)
 
     def update(self, stage: Optional[str] = None, progress: Optional[float] = None) -> None:
         if stage is not None:
@@ -43,7 +46,7 @@ class Job:
             "id": self.id,
             "title": self.title,
             "state": self.state,
-            "stage": self.stage,
+            "stage": tr(self.stage),
             "progress": round(self.progress, 4),
             "message": self.message,
             "output_name": self.output.name if self.output else None,
@@ -96,6 +99,7 @@ class JobManager:
             if job is None or job.state != "queued":
                 continue
             job.state, job.stage = "running", "准备中"
+            set_language(job.lang)
             try:
                 job.output = job.run(job)
                 job.state, job.stage, job.progress = "done", "已完成", 1.0

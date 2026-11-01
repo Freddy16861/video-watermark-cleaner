@@ -10,6 +10,7 @@ from __future__ import annotations
 import numpy as np
 
 from .. import paths
+from ..i18n import tr
 from .base import Engine, EngineSpec
 
 WEIGHT_FILE = "big-lama.pt"
@@ -31,9 +32,9 @@ class LamaEngine(Engine):
         try:
             import torch  # noqa: F401
         except ImportError:
-            return "未安装 PyTorch"
+            return tr("未安装 PyTorch")
         if not (paths.LAMA_WEIGHTS / WEIGHT_FILE).exists():
-            return "缺少 LaMa 权重，请运行 scripts/setup_models.py lama"
+            return tr("缺少 LaMa 权重，请运行 scripts/setup_models.py lama")
         return None
 
     def load(self) -> None:

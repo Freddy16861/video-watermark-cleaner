@@ -21,6 +21,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Set, Tuple
 
+from ..i18n import tr
+
 NS = {
     "w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
     "v": "urn:schemas-microsoft-com:vml",
@@ -40,7 +42,7 @@ def _etree():
     try:
         from lxml import etree
     except ImportError as exc:  # pragma: no cover - dependency hint
-        raise RuntimeError("未安装 lxml，请运行 pip install lxml") from exc
+        raise RuntimeError(tr("未安装 lxml，请运行 pip install lxml")) from exc
     return etree
 
 
@@ -71,9 +73,9 @@ class DocxDocument:
         try:
             self.zip = zipfile.ZipFile(self.path)
         except zipfile.BadZipFile as exc:
-            raise RuntimeError("这不是有效的 .docx 文件（可能是旧版 .doc 或已加密）。") from exc
+            raise RuntimeError(tr("这不是有效的 .docx 文件（可能是旧版 .doc 或已加密）。")) from exc
         if "word/document.xml" not in self.zip.namelist():
-            raise RuntimeError("文件里没有 Word 正文（word/document.xml）。")
+            raise RuntimeError(tr("文件里没有 Word 正文（word/document.xml）。"))
 
     def close(self) -> None:
         self.zip.close()
@@ -108,7 +110,7 @@ class DocxDocument:
         """(group key, label, preselect) for a watermark-like element, else None."""
         in_header = _part_kind(part) in ("页眉", "页脚")
         if el.tag == _q("w:background"):
-            return "background", "页面背景（颜色或图片）", False
+            return "background", tr("页面背景（颜色或图片）"), False
 
         names = [v.get("id", "") for v in el.iter(_q("v:shape"))]
         names += [d.get("name", "") for d in el.iter(_q("wp:docPr"))]
@@ -129,18 +131,18 @@ class DocxDocument:
             return None
         if texts:
             text = texts[0].strip()
-            key, label = "text:" + text, f"文字水印「{text[:40]}」"
+            key, label = "text:" + text, tr("文字水印「{text}」", text=text[:40])
         elif images:
             media = images[0]
             try:
                 digest = hashlib.sha1(self.zip.read(media)).hexdigest()[:16]
             except KeyError:
                 digest = media
-            key, label = "image:" + digest, f"图片水印 {Path(media).name}"
+            key, label = "image:" + digest, tr("图片水印 {name}", name=Path(media).name)
         else:
-            key, label = "shape:" + "|".join(sorted(set(names))), "衬于文字下方的图形"
+            key, label = "shape:" + "|".join(sorted(set(names))), tr("衬于文字下方的图形")
         if not named:
-            label += "（衬于文字下方）"
+            label += tr("（衬于文字下方）")
         return key, label, named or (wordart and in_header)
 
     def _scan(self) -> Dict[str, List[Tuple[str, object, str, str, bool]]]:
@@ -170,9 +172,9 @@ class DocxDocument:
                 cand.preselect = cand.preselect or preselect
         for cand in candidates.values():
             kinds = sorted({_part_kind(p) for p in cand.parts})
-            cand.detail = f"位于{'、'.join(kinds)} · 共 {cand.count} 处"
-            if cand.preselect and "（衬于" not in cand.label:
-                cand.detail += " · Word 标注为水印"
+            cand.detail = tr("位于{parts} · 共 {count} 处", parts=tr("、").join(tr(k) for k in kinds), count=cand.count)
+            if cand.preselect and tr("（衬于文字下方）") not in cand.label:
+                cand.detail += " · " + tr("Word 标注为水印")
         return sorted(candidates.values(), key=lambda c: (not c.preselect, -c.count))
 
     # -- writing --------------------------------------------------------------------
@@ -248,11 +250,11 @@ def word_unavailable_reason() -> Optional[str]:
 
         winreg.CloseKey(winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, r"Word.Application\CLSID"))
     except (ImportError, OSError):
-        return "未检测到 Microsoft Word"
+        return tr("未检测到 Microsoft Word")
     try:
         import win32com.client  # noqa: F401
     except ImportError:
-        return "未安装 pywin32"
+        return tr("未安装 pywin32")
     return None
 
 

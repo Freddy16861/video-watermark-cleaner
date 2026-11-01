@@ -15,6 +15,8 @@ from uuid import uuid4
 import cv2
 import numpy as np
 
+from .i18n import tr
+
 _ID = re.compile(r"^[0-9a-f]{32}$")
 _OBJ_ID = re.compile(r"^[0-9a-f]{8,32}$")
 
@@ -109,10 +111,10 @@ class SessionManager:
 
     def load(self, session_id: str) -> SessionData:
         if not _ID.match(session_id or ""):
-            raise FileNotFoundError("无效的会话编号。")
+            raise FileNotFoundError(tr("无效的会话编号。"))
         directory = self.base_dir / session_id
         if not directory.exists():
-            raise FileNotFoundError("会话不存在或已过期，请重新上传视频。")
+            raise FileNotFoundError(tr("会话不存在或已过期，请重新上传视频。"))
         return SessionData(session_id=session_id, directory=directory)
 
     def cleanup(self, session_id: str) -> None:

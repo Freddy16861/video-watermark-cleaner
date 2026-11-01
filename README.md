@@ -44,7 +44,7 @@ MiniMax 是生成式模型，会“重画”出合理但不完全相同的内容
 
 日志在 `.local-server\web.stdout.log` / `web.stderr.log`。成品保存在 `output\` 文件夹，网页任务列表里可直接播放、下载或“打开文件夹”。
 
-网页用法：拖入文件 → 选引擎 →「上传并定位水印」→ 勾选自动候选或在画面上拖框 →「预览」确认 →「开始去水印」。遮罩外扩、羽化、成品画质等在右上角「偏好设置」。
+网页用法：拖入文件 → 选引擎 →「上传并定位水印」→ 勾选自动候选或在画面上拖框 →「预览」确认 →「开始去水印」。遮罩外扩、羽化、成品画质等在右上角「偏好设置」。界面默认英文，见下文「界面语言」。
 
 ## 图片、PDF、Word
 
@@ -133,6 +133,15 @@ python -m venv .venv
 
 常用参数：`--engine propainter|minimax|lama|opencv`、`--dilate`（遮罩外扩像素，默认 3）、`--feather`（羽化，默认 3）、`--crf`（画质，默认 16）、`--minimax-steps`（默认 6）。`--help` 查看全部。
 
+## 界面语言
+
+网页默认英文，右上角下拉框可切换为简体中文，切换后立即生效、不丢当前进度，选择记在浏览器里（`localStorage` 键 `wmc-lang`）。
+
+- 网页文字：`src/watermark_cleaner/web/static/i18n.js`（`MESSAGES.en` / `MESSAGES.zh`，静态文字用 `data-i18n*` 属性）。
+- 服务端提示（报错、自动识别的标签、任务阶段）：`src/watermark_cleaner/i18n.py`，以中文原文为键、`EN` 表给英文；网页每个请求带 `X-UI-Lang` 头，后台任务沿用提交时的语言。
+- 加一种语言：在 `i18n.js` 复制 `MESSAGES.en` 翻译并登记到 `LANGUAGES`，再在 `i18n.py` 加对应的表和 `normalize()` 映射。
+- 命令行输出和日志保持中文。
+
 ## 提示
 
 - 水印位置固定时**不要**勾选“随画面移动”：静态遮罩最稳，效果最好；跟踪只用于真正会移动的水印。
@@ -155,5 +164,6 @@ python -m venv .venv
 | `processor.py` | 模板匹配定位 |
 | `video_io.py` | OpenCV 解码、ffmpeg H.264 编码与音轨合并 |
 | `web/` | FastAPI 服务与网页（任务队列见 `jobs.py`、`workflow.py`） |
+| `i18n.py` | 服务端提示的中英文表（网页文字在 `web/static/i18n.js`） |
 
 `huggingface_space/` 是早期的 Hugging Face Space 原型，未随本次升级维护。

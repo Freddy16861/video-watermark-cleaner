@@ -27,6 +27,7 @@ import cv2
 import numpy as np
 
 from . import paths
+from .i18n import tr
 
 LOGGER = logging.getLogger(__name__)
 
@@ -45,22 +46,22 @@ class Finding:
     @property
     def label(self) -> str:
         if self.kind == "repeated" and not self.confirmed:
-            return "每页相同位置的黑色文字（可能是页眉，未确认）"
+            return tr("每页相同位置的黑色文字（可能是页眉，未确认）")
         if self.kind == "text" and not self.confirmed:
-            return "疑似文字水印（未确认）"
-        return {"text": "文字水印", "logo": "疑似台标（无文字，未确认）", "tiled": "平铺水印",
-                "repeated": "每页重复的水印"}[self.kind]
+            return tr("疑似文字水印（未确认）")
+        return tr({"text": "文字水印", "logo": "疑似台标（无文字，未确认）", "tiled": "平铺水印",
+                   "repeated": "每页重复的水印"}[self.kind])
 
 
 def unavailable_reason() -> Optional[str]:
     try:
         import torch
     except ImportError:
-        return "未安装 PyTorch"
+        return tr("未安装 PyTorch")
     if not torch.cuda.is_available():
-        return "未检测到可用的 NVIDIA 显卡（CUDA）"
+        return tr("未检测到可用的 NVIDIA 显卡（CUDA）")
     if not (paths.FLORENCE_WEIGHTS / "model.safetensors").exists():
-        return "缺少 Florence-2 权重，请运行 scripts/setup_models.py florence"
+        return tr("缺少 Florence-2 权重，请运行 scripts/setup_models.py florence")
     return None
 
 
@@ -84,7 +85,7 @@ class FlorenceDetector:
             if cls._shared is None:
                 reason = unavailable_reason()
                 if reason:
-                    raise RuntimeError(f"自动识别不可用：{reason}")
+                    raise RuntimeError(tr("自动识别不可用：{reason}", reason=reason))
                 cls._shared = FlorenceDetector()
             return cls._shared
 

@@ -4,6 +4,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ..i18n import tr
+
 
 @dataclass(frozen=True)
 class EngineSpec:
@@ -48,7 +50,7 @@ def cuda_unavailable_reason() -> str | None:
     try:
         import torch
     except ImportError:
-        return "未安装 PyTorch"
+        return tr("未安装 PyTorch")
     if not torch.cuda.is_available():
-        return "未检测到可用的 NVIDIA 显卡（CUDA）"
+        return tr("未检测到可用的 NVIDIA 显卡（CUDA）")
     return None

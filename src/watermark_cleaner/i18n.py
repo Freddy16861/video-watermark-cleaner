@@ -1,0 +1,179 @@
+"""Language of user-facing messages (web UI errors, labels, job stages).
+
+The Chinese text is the message id: `tr("任务不存在。")` returns it unchanged for "zh" and
+the English entry for "en" (the default). Templates take named fields:
+`tr("第 {page} 页", page=3)`. The web app sets the language per request from the
+`X-UI-Lang` header; background work runs with the language of the request that started it.
+Logs stay as they are.
+"""
+
+from __future__ import annotations
+
+import contextvars
+from typing import Any
+
+DEFAULT_LANGUAGE = "en"
+LANGUAGES = ("en", "zh")
+_LANG: contextvars.ContextVar[str] = contextvars.ContextVar("ui_lang", default=DEFAULT_LANGUAGE)
+
+
+def normalize(code: str | None) -> str:
+    code = (code or "").lower()
+    return "zh" if code.startswith("zh") else DEFAULT_LANGUAGE
+
+
+def get_language() -> str:
+    return _LANG.get()
+
+
+def set_language(code: str | None) -> contextvars.Token:
+    return _LANG.set(normalize(code))
+
+
+def tr(message: str, **fields: Any) -> str:
+    if _LANG.get() != "zh":
+        message = EN.get(message, message)
+    return message.format(**fields) if fields else message
+
+
+EN = {
+    # media
+    "视频": "video", "图片": "image", "Word 文档": "Word document",
+    # web app
+    "无法编码图片。": "Couldn't encode the image.",
+    "未知引擎：{name}": "Unknown engine: {name}",
+    "{engine} 不能处理{media}，请换一个引擎。": "{engine} can't process this {media}. Pick another engine.",
+    "{engine} 不可用：{reason}": "{engine} is unavailable: {reason}",
+    "不支持的文件类型 {suffix}，请上传视频、图片、PDF 或 Word 文档。":
+        "Unsupported file type {suffix}. Upload a video, image, PDF or Word document.",
+    "(无扩展名)": "(no extension)",
+    "{suffix} 需要先用 Word 转成 .docx（{reason}），请另存为 .docx 后上传。":
+        "{suffix} files must be converted to .docx in Word first ({reason}). Save as .docx and upload again.",
+    "无法读取这个{media}：{error}": "Couldn't read this {media}: {error}",
+    "视频没有可读取的画面。": "The video has no readable frames.",
+    "PDF 没有页面。": "The PDF has no pages.",
+    "自动检测失败：{error}": "Automatic detection failed: {error}",
+    "自动候选 {n}": "Auto candidate {n}",
+    "分析文档失败：{error}": "Couldn't analyze the document: {error}",
+    "图片里的水印无法自动识别：{reason}。可以在画面上框选。":
+        "Watermarks in pictures can't be found automatically: {reason}. You can draw a box around them.",
+    "自动识别图片里的水印失败：{error}": "Finding watermarks in the picture failed: {error}",
+    "无法使用框选/点选：{reason}": "Box and point selection are unavailable: {reason}",
+    "请在画面上点一下或拖一个框。": "Click on the picture or drag a box.",
+    "Word 文档请在列表里勾选识别出的水印；它们会从文件里直接删除。":
+        "For Word documents, tick the watermarks found in the list. They're deleted straight from the file.",
+    "分割失败：{error}": "Segmentation failed: {error}",
+    "这个位置没有分割出物体，换个位置或改用拖框试试。":
+        "Nothing was found at that spot. Try another spot, or drag a box instead.",
+    "手动选区 {n}": "Manual selection {n}",
+    "水印区域不存在。": "That watermark area no longer exists.",
+    "请至少选择一个水印区域。": "Select at least one watermark area.",
+    "预览失败：{error}": "Preview failed: {error}",
+    "这个引擎正在处理任务，等任务结束后再预览，或换一个引擎。":
+        "This engine is busy with a job. Preview again when it's done, or pick another engine.",
+    "去水印": "clean",
+    "任务不存在。": "Job not found.",
+    "成品不存在。": "Output file not found.",
+    "服务出错：{error}": "Server error: {error}",
+    # job stages
+    "排队中": "Queued", "准备中": "Preparing", "已完成": "Done", "已取消": "Cancelled", "失败": "Failed",
+    "加载模型": "Loading model", "准备遮罩": "Preparing masks", "去除水印": "Removing watermark",
+    "修补插图里的水印": "Repairing watermarks in pictures", "删除水印对象": "Deleting watermark objects",
+    "修补页面图像": "Repairing page images", "跟踪移动水印 {n}/{total}": "Tracking moving watermark {n}/{total}",
+    "任务已取消。": "Job cancelled.",
+    # engines
+    "未知引擎 '{name}'，可选：{options}": "Unknown engine '{name}'. Options: {options}",
+    "未安装 PyTorch": "PyTorch isn't installed",
+    "未检测到可用的 NVIDIA 显卡（CUDA）": "No usable NVIDIA graphics card (CUDA) found",
+    "文档净化": "Document cleanup",
+    "适合扫描的文件、合同：把水印变回纸色，压在水印下的文字原样保留；不适合照片。":
+        "For scanned files and contracts: turns the watermark back into paper color and keeps the text under it. Not for photos.",
+    "LaMa 图片修复": "LaMa image repair",
+    "专为单张图片训练的修复模型，大块水印也能补出自然的纹理；有显卡更快，没有也能用。":
+        "An inpainting model trained for single images. Fills even large watermarks with natural texture. Faster with a graphics card, works without one.",
+    "缺少 LaMa 权重，请运行 scripts/setup_models.py lama": "LaMa weights are missing. Run scripts/setup_models.py lama",
+    "MiniMax-Remover 扩散": "MiniMax-Remover diffusion",
+    "视频扩散模型重新生成被遮挡内容，大块水印和复杂纹理效果最好；速度较慢、需要约 10GB 显存。":
+        "A video diffusion model regenerates what's hidden. Best for large watermarks and complex textures. Slower, needs about 10 GB of video memory.",
+    "缺少 MiniMax-Remover 代码，请运行 scripts/setup_models.py minimax":
+        "MiniMax-Remover code is missing. Run scripts/setup_models.py minimax",
+    "缺少 MiniMax-Remover 权重，请运行 scripts/setup_models.py minimax":
+        "MiniMax-Remover weights are missing. Run scripts/setup_models.py minimax",
+    "OpenCV 快速": "OpenCV fast",
+    "传统算法逐帧修补，无需显卡；纹理复杂时会糊。":
+        "Classic frame-by-frame inpainting, no graphics card needed. Blurs on complex textures.",
+    "ProPainter 光流传播": "ProPainter optical flow",
+    "借助前后帧真实画面补洞，速度快、不闪烁；适合大多数台标和水印。":
+        "Fills the hole with real pixels from nearby frames. Fast and flicker-free. Right for most logos and watermarks.",
+    "缺少 ProPainter 代码，请运行 scripts/setup_models.py propainter":
+        "ProPainter code is missing. Run scripts/setup_models.py propainter",
+    "缺少权重 {files}，请运行 scripts/setup_models.py propainter":
+        "Weights are missing: {files}. Run scripts/setup_models.py propainter",
+    # pipeline & io
+    "遮罩为空：没有需要去除的区域。": "The mask is empty: there's nothing to remove.",
+    "显存不足（处理区域 {w}x{h}，{frames} 帧）。可换用 ProPainter 引擎，或减小遮罩范围后重试。":
+        "Out of video memory (area {w}x{h}, {frames} frames). Switch to the ProPainter engine, or shrink the mask and try again.",
+    "遮罩尺寸 {mw}x{mh} 与视频 {w}x{h} 不一致。": "Mask size {mw}x{mh} doesn't match the video size {w}x{h}.",
+    "遮罩尺寸 {mw}x{mh} 与图片 {w}x{h} 不一致。": "Mask size {mw}x{mh} doesn't match the image size {w}x{h}.",
+    "读取预览帧失败。": "Couldn't read the preview frame.",
+    "无法读取图片：{name}": "Couldn't read the image: {name}",
+    "无法编码 {suffix} 图片。": "Couldn't encode the {suffix} image.",
+    "无效的会话编号。": "Invalid session id.",
+    "会话不存在或已过期，请重新上传视频。": "This session doesn't exist or has expired. Upload the file again.",
+    "找不到 ffmpeg，请先安装并加入 PATH（例如 winget install Gyan.FFmpeg）。":
+        "ffmpeg wasn't found. Install it and add it to PATH (for example: winget install Gyan.FFmpeg).",
+    "无法打开视频：{path}": "Couldn't open the video: {path}",
+    "读取第 {index} 帧失败。": "Couldn't read frame {index}.",
+    "ffmpeg 编码中断，详见 {log}": "ffmpeg encoding stopped. See {log}",
+    "ffmpeg 编码失败（退出码 {code}），详见 {log}": "ffmpeg encoding failed (exit code {code}). See {log}",
+    "无法把原音轨合并回成品视频。": "Couldn't merge the original audio back into the output video.",
+    # SAM / Florence
+    "缺少 SAM 2.1 权重，请运行 scripts/setup_models.py sam2": "SAM 2.1 weights are missing. Run scripts/setup_models.py sam2",
+    "SAM 2.1 不可用：{reason}": "SAM 2.1 is unavailable: {reason}",
+    "缺少 Florence-2 权重，请运行 scripts/setup_models.py florence":
+        "Florence-2 weights are missing. Run scripts/setup_models.py florence",
+    "自动识别不可用：{reason}": "Automatic detection is unavailable: {reason}",
+    "每页相同位置的黑色文字（可能是页眉，未确认）": "Black text in the same place on every page (maybe a header, unconfirmed)",
+    "疑似文字水印（未确认）": "Possible text watermark (unconfirmed)",
+    "文字水印": "Text watermark",
+    "疑似台标（无文字，未确认）": "Possible logo (no text, unconfirmed)",
+    "平铺水印": "Tiled watermark",
+    "每页重复的水印": "Watermark repeated on every page",
+    "AI 识别": "Found by AI",
+    "已确认": "confirmed",
+    "未确认，预览后再决定": "unconfirmed, preview before deciding",
+    "第 {page} 页插图里的{label}": "{label} in a picture on page {page}",
+    "插图 {name} 里的{label}": "{label} in picture {name}",
+    "修补后放回文档": "repaired and put back into the document",
+    # PDF
+    "未安装 pikepdf，请运行 pip install pikepdf pymupdf": "pikepdf isn't installed. Run pip install pikepdf pymupdf",
+    "未安装 PyMuPDF，请运行 pip install pikepdf pymupdf": "PyMuPDF isn't installed. Run pip install pikepdf pymupdf",
+    "未安装 pikepdf / PyMuPDF，请运行 pip install -r requirements.txt":
+        "pikepdf / PyMuPDF aren't installed. Run pip install -r requirements.txt",
+    "这个 PDF 有打开密码，请先解除密码再上传。": "This PDF is password-protected. Remove the password and upload it again.",
+    "文字": "Text", "图形对象": "Graphic object", "标记为水印的内容": "Content marked as watermark",
+    "批注": "Annotation", "水印批注": "Watermark annotation", "图章批注": "Stamp annotation",
+    "水印图层 {name}": "Watermark layer {name}", "对象": "Object", "不可见文字": "Invisible text",
+    "「{text}」": "“{text}”",
+    "每页都有": "on every page", "共 {count} 处": "{count} places", "斜放": "slanted", "半透明": "translucent",
+    "文件标注为水印": "marked as watermark in the file",
+    "第 {page} 页": "page {page}", "第 {first}–{last} 页": "pages {first}–{last}", "{count} 页": "{count} pages",
+    "无法编码修补后的图片。": "Couldn't encode the repaired picture.",
+    "无法编码页面图像。": "Couldn't encode the page image.",
+    # Word
+    "未安装 lxml，请运行 pip install lxml": "lxml isn't installed. Run pip install lxml",
+    "页眉": "header", "页脚": "footer", "正文": "body",
+    "这不是有效的 .docx 文件（可能是旧版 .doc 或已加密）。":
+        "This isn't a valid .docx file (it may be an old .doc, or encrypted).",
+    "文件里没有 Word 正文（word/document.xml）。": "The file has no Word body (word/document.xml).",
+    "页面背景（颜色或图片）": "Page background (color or picture)",
+    "文字水印「{text}」": "Text watermark “{text}”",
+    "图片水印 {name}": "Picture watermark {name}",
+    "衬于文字下方的图形": "Shape behind the text",
+    "（衬于文字下方）": " (behind the text)",
+    "位于{parts} · 共 {count} 处": "in the {parts} · {count} places",
+    "、": ", ",
+    "Word 标注为水印": "marked as watermark by Word",
+    "未检测到 Microsoft Word": "Microsoft Word wasn't found",
+    "未安装 pywin32": "pywin32 isn't installed",
+}

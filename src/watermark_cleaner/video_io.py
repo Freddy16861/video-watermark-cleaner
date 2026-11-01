@@ -12,6 +12,8 @@ from typing import Iterator, List, Optional
 import cv2
 import numpy as np
 
+from .i18n import tr
+
 LOGGER = logging.getLogger(__name__)
 
 
@@ -26,14 +28,14 @@ class VideoInfo:
 def ensure_ffmpeg() -> str:
     exe = shutil.which("ffmpeg")
     if not exe:
-        raise RuntimeError("找不到 ffmpeg，请先安装并加入 PATH（例如 winget install Gyan.FFmpeg）。")
+        raise RuntimeError(tr("找不到 ffmpeg，请先安装并加入 PATH（例如 winget install Gyan.FFmpeg）。"))
     return exe
 
 
 def probe(path: Path) -> VideoInfo:
     cap = cv2.VideoCapture(str(path))
     if not cap.isOpened():
-        raise RuntimeError(f"无法打开视频：{path}")
+        raise RuntimeError(tr("无法打开视频：{path}", path=path))
     info = VideoInfo(
         width=int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)),
         height=int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)),
@@ -48,7 +50,7 @@ def iter_frames(path: Path, start: int = 0) -> Iterator[np.ndarray]:
     """Yield BGR frames from `start` to the end of the video."""
     cap = cv2.VideoCapture(str(path))
     if not cap.isOpened():
-        raise RuntimeError(f"无法打开视频：{path}")
+        raise RuntimeError(tr("无法打开视频：{path}", path=path))
     try:
         if start:
             cap.set(cv2.CAP_PROP_POS_FRAMES, start)
@@ -73,7 +75,7 @@ def read_frames(path: Path, start: int, count: int) -> List[np.ndarray]:
 def read_frame(path: Path, index: int) -> np.ndarray:
     frames = read_frames(path, index, 1)
     if not frames:
-        raise RuntimeError(f"读取第 {index} 帧失败。")
+        raise RuntimeError(tr("读取第 {index} 帧失败。", index=index))
     return frames[0]
 
 
@@ -107,7 +109,7 @@ class H264Writer:
         try:
             self._proc.stdin.write(np.ascontiguousarray(frame).tobytes())
         except BrokenPipeError as exc:
-            raise RuntimeError(f"ffmpeg 编码中断，详见 {self._stderr.name}") from exc
+            raise RuntimeError(tr("ffmpeg 编码中断，详见 {log}", log=self._stderr.name)) from exc
         self.frames_written += 1
 
     def close(self) -> Path:
@@ -117,7 +119,7 @@ class H264Writer:
         self._stderr.close()
         log_path = Path(self._stderr.name)
         if code != 0:
-            raise RuntimeError(f"ffmpeg 编码失败（退出码 {code}），详见 {log_path}")
+            raise RuntimeError(tr("ffmpeg 编码失败（退出码 {code}），详见 {log}", code=code, log=log_path))
         log_path.unlink(missing_ok=True)
         self._mux_audio()
         return self.output
@@ -142,4 +144,4 @@ class H264Writer:
                 self.temp_video.unlink(missing_ok=True)
                 return
             LOGGER.warning("音频合并（%s）失败：%s", audio_args[1], result.stderr.decode(errors="ignore").strip())
-        raise RuntimeError("无法把原音轨合并回成品视频。")
+        raise RuntimeError(tr("无法把原音轨合并回成品视频。"))

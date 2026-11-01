@@ -137,3 +137,6 @@ h1{font-size:46px;line-height:1.3;letter-spacing:-1.5px;margin:16px 0;font-weigh
   .editor-actions{grid-template-columns:1fr}.mode-switch span{padding:7px 11px}.shell>footer{flex-direction:column}
   .object-item{gap:6px 10px}.track-toggle{white-space:normal}
 }
+.lang-select{background:transparent;color:var(--text);border:1px solid var(--line);border-radius:9px;padding:7px 10px;font:inherit;font-size:13px;cursor:pointer}
+.lang-select:hover{background:var(--accent-soft)}
+@media(max-width:480px){.lang-select{padding:6px 4px;font-size:12px;max-width:86px}.header-actions .quiet-button{padding:7px 10px}}

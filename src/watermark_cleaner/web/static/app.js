@@ -2,14 +2,13 @@
 
 const $ = (id) => document.getElementById(id);
 const DEFAULTS = { dilate: 3, feather: 3, crf: 16, minimax_steps: 6, opencv_method: "telea", theme: "system" };
-const ENGINE_SHORT = { propainter: "标准", minimax: "高质量", lama: "AI 修复", document: "文档净化", opencv: "快速" };
 const MEDIA_EXT = {
   video: [".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v", ".flv", ".ts"],
   image: [".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"],
   pdf: [".pdf"],
   docx: [".docx", ".doc", ".wps", ".rtf"],
 };
-const MEDIA_LABEL = { video: "视频", image: "图片", pdf: "PDF", docx: "Word 文档" };
+const mediaLabel = (media) => t(`media.${media}`);
 const IMAGE_EXT = new Set(MEDIA_EXT.image);
 
 const state = {
@@ -25,6 +24,7 @@ const state = {
   tool: "box",
   previewUrl: null,
   previewKey: "",
+  busy: null,         // key of the busy message on the stage
   settings: { ...DEFAULTS },
   jobs: [],
   openPlayers: new Set(),
@@ -46,17 +46,17 @@ function toast(message, isError = false) {
 }
 
 async function api(path, options = {}) {
-  const init = { ...options };
+  const init = { ...options, headers: { "X-UI-Lang": I18N.get() } };
   if (init.json !== undefined) {
     init.method = init.method || "POST";
-    init.headers = { "Content-Type": "application/json" };
+    init.headers["Content-Type"] = "application/json";
     init.body = JSON.stringify(init.json);
     delete init.json;
   }
   let res;
-  try { res = await fetch(path, init); } catch (e) { throw new Error("连不上本机服务，请确认 start-server.bat 已运行。"); }
+  try { res = await fetch(path, init); } catch (e) { throw new Error(t("err.offline")); }
   if (!res.ok) {
-    let detail = `请求失败（${res.status}）`;
+    let detail = t("err.request", { status: res.status });
     try { const body = await res.json(); if (body.detail) detail = typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail); } catch (e) { /* not json */ }
     throw new Error(detail);
   }
@@ -84,9 +84,10 @@ function frameSize() {
   return page ? { width: page[0], height: page[1] } : { width: info.width, height: info.height };
 }
 
-function setBusy(text) {
-  $("stage-busy").hidden = !text;
-  $("stage-busy-text").textContent = text || "";
+function setBusy(key) {
+  state.busy = key || null;
+  $("stage-busy").hidden = !key;
+  $("stage-busy-text").textContent = key ? t(key) : "";
 }
 
 // ---------------------------------------------------------------- theme & settings
@@ -146,12 +147,12 @@ async function loadStatus() {
   try {
     state.status = await (await api("/api/status")).json();
   } catch (e) {
-    el.textContent = "本机服务未连接";
+    el.textContent = t("status.offline");
     el.className = "service-status warn";
     return;
   }
   const s = state.status;
-  el.textContent = s.gpu ? `显卡就绪 · ${s.gpu.replace(/^NVIDIA GeForce /, "")}` : "未检测到显卡，仅可用快速模式";
+  el.textContent = s.gpu ? t("status.gpu", { gpu: s.gpu.replace(/^NVIDIA GeForce /, "") }) : t("status.nogpu");
   el.className = "service-status " + (s.gpu ? "online" : "warn");
   renderEngines();
 }
@@ -174,8 +175,8 @@ function renderEngines() {
   box.innerHTML = "";
   for (const e of engines) {
     const label = document.createElement("label");
-    label.title = e.unavailable ? `不可用：${e.unavailable}` : e.description;
-    label.innerHTML = `<input type="radio" name="engine" value="${e.name}"><span>${ENGINE_SHORT[e.name] || e.label}</span>`;
+    label.title = e.unavailable ? t("engine.unavailable", { reason: e.unavailable }) : e.description;
+    label.innerHTML = `<input type="radio" name="engine" value="${e.name}"><span>${MESSAGES.en[`engine.short.${e.name}`] ? t(`engine.short.${e.name}`) : e.label}</span>`;
     const input = label.querySelector("input");
     input.checked = e.name === state.engine;
     input.disabled = !!e.unavailable;
@@ -188,18 +189,19 @@ function renderEngines() {
 function renderEngineNote() {
   const media = currentMedia();
   const e = (state.status?.engines || []).find((x) => x.name === state.engine);
-  const missing = "没有可用的去除引擎，请先运行 scripts/setup_models.py。";
-  let note = e ? `${e.label}：${e.description}` : missing;
-  let run = e ? `使用 ${e.label}。成品保存在 output 文件夹，原音轨保留。` : missing;
+  const missing = t("engine.missing");
+  const engineName = e ? ` ${e.label} ` : t("engine.fallback");
+  let note = e ? t("engine.note", { label: e.label, description: e.description }) : missing;
+  let run = e ? t("engine.run.video", { label: e.label }) : missing;
   if (media === "image") {
-    run = e ? `使用 ${e.label}。成品保存在 output 文件夹，格式与原图相同。` : missing;
+    run = e ? t("engine.run.image", { label: e.label }) : missing;
   } else if (media === "pdf") {
-    note = `PDF 里单独存放的水印（文字、图片、水印图层、水印批注）会直接从文件中删除，正文保持原样、仍可选中；印在扫描页或插图上的水印会自动识别，用${e ? ` ${e.label} ` : "修复模型"}按原分辨率修补。`;
-    run = "成品是新的 PDF，保存在 output 文件夹。扫描页和插图就地修补，文字层保留。";
+    note = t("engine.note.pdf", { engine: engineName });
+    run = t("engine.run.pdf");
   } else if (media === "docx") {
     const word = state.status?.documents?.word_preview;
-    note = `Word 水印（页眉里的文字水印、图片水印）会从文档中直接删除，正文、页眉文字不受影响；插图里印着的水印会自动识别，用${e ? ` ${e.label} ` : "修复模型"}修补后放回文档。支持 .docx；.doc 需要本机装有 Word。${word ? `页面预览不可用：${word}。` : ""}`;
-    run = "成品是新的 .docx，保存在 output 文件夹，其他内容保持原样。";
+    note = t("engine.note.docx", { engine: engineName, word: word ? t("engine.note.docxWord", { reason: word }) : "" });
+    run = t("engine.run.docx");
   }
   $("engine-note").textContent = note;
   $("run-note").textContent = run;
@@ -209,15 +211,15 @@ function renderEngineNote() {
 
 function setFile(file) {
   const media = file ? mediaOfName(file.name) : null;
-  if (file && !media) { toast("不支持这种文件。请选择视频、图片、PDF 或 Word 文档。", true); file = null; }
+  if (file && !media) { toast(t("file.unsupported"), true); file = null; }
   state.file = file;
   state.fileMedia = media;
   const zone = $("drop-zone");
   zone.classList.toggle("has-file", !!file);
-  $("drop-title").textContent = file ? file.name : "把视频、图片、PDF 或 Word 拖到这里，或点击选择";
-  $("drop-hint").textContent = file ? "点击可重新选择" : "文件只在这台电脑上处理";
-  const hint = { image: "上传后自动识别水印，也可以自己框选", pdf: "上传后自动找出水印", docx: "上传后自动找出 Word 水印" }[media] || "准备就绪";
-  $("file-summary").textContent = file ? `${MEDIA_LABEL[media]} · ${formatBytes(file.size)} · ${hint}` : "还没有选择文件";
+  $("drop-title").textContent = file ? file.name : t("drop.title");
+  $("drop-hint").textContent = t(file ? "drop.again" : "drop.hint");
+  const hint = t(["image", "pdf", "docx"].includes(media) ? `file.hint.${media}` : "file.hint.ready");
+  $("file-summary").textContent = file ? t("file.summary", { media: mediaLabel(media), size: formatBytes(file.size), hint }) : t("file.none");
   $("clear-file").hidden = !file;
   $("upload-button").disabled = !file;
   $("detect-label").hidden = !!media && !["video", "image"].includes(media);
@@ -226,21 +228,22 @@ function setFile(file) {
 }
 
 function uploadLabel() {
-  return { pdf: "上传并分析文档", docx: "上传并分析文档" }[state.fileMedia] || "上传并定位水印";
+  return t(["pdf", "docx"].includes(state.fileMedia) ? "upload.document" : "upload.locate");
 }
 
 function uploadWithProgress(file, onProgress) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", "/api/sessions");
+    xhr.setRequestHeader("X-UI-Lang", I18N.get());
     xhr.upload.onprogress = (ev) => { if (ev.lengthComputable) onProgress(ev.loaded / ev.total); };
     xhr.onload = () => {
       let body = {};
       try { body = JSON.parse(xhr.responseText); } catch (e) { /* ignore */ }
       if (xhr.status >= 200 && xhr.status < 300) resolve(body);
-      else reject(new Error(body.detail || `上传失败（${xhr.status}）`));
+      else reject(new Error(body.detail || t("upload.failed", { status: xhr.status })));
     };
-    xhr.onerror = () => reject(new Error("上传中断，请确认本机服务仍在运行。"));
+    xhr.onerror = () => reject(new Error(t("upload.interrupted")));
     const form = new FormData();
     form.append("file", file);
     xhr.send(form);
@@ -253,7 +256,7 @@ async function startSession() {
   const label = button.querySelector("span");
   button.disabled = true;
   try {
-    const session = await uploadWithProgress(state.file, (p) => { label.textContent = `上传中 ${Math.round(p * 100)}%`; });
+    const session = await uploadWithProgress(state.file, (p) => { label.textContent = t("upload.progress", { pct: Math.round(p * 100) }); });
     openEditor(session);
     const media = session.media || "video";
     if (media === "pdf" || media === "docx" || $("detect-mode").value === "auto") await runDetection();
@@ -276,17 +279,22 @@ function openEditor(session) {
   invalidatePreview();
   const media = session.media;
   $("video-title").textContent = session.original_name;
-  $("media-kind").textContent = `当前${MEDIA_LABEL[media]}`;
   $("tool-switch").hidden = media === "docx";
   $("view-mask").hidden = media === "docx";
-  $("view-original-text").textContent = isPaged() ? "原文档" : (media === "image" ? "原图" : "原画面");
-  $("preview-button").textContent = isPaged() ? "预览这一页" : (media === "image" ? "预览效果" : "预览这一帧");
+  renderEditorLabels();
   updateFrameControls();
   renderEngines();
   $("composer").hidden = true;
   $("editor").hidden = false;
   setView(media === "docx" ? "original" : "mask");
   if (hasStage()) refreshStage();
+}
+
+function renderEditorLabels() {
+  const media = state.session.media;
+  $("media-kind").textContent = t("media.current", { media: mediaLabel(media) });
+  $("view-original-text").textContent = t(isPaged() ? "view.original.doc" : (media === "image" ? "view.original.image" : "view.original.video"));
+  $("preview-button").textContent = t(isPaged() ? "preview.page" : (media === "image" ? "preview.image" : "preview.frame"));
 }
 
 // Word pages exist only once Word has rendered the document (during analysis).
@@ -299,10 +307,10 @@ function updateFrameControls() {
   const session = state.session;
   const info = session.info;
   const media = session.media;
-  let meta = `${info.width}×${info.height} · ${info.frame_count} 帧 · ${(info.fps || 0).toFixed(2)} fps`;
+  let meta = t("meta.video", { w: info.width, h: info.height, frames: info.frame_count, fps: (info.fps || 0).toFixed(2) });
   if (media === "image") meta = `${info.width}×${info.height}`;
-  if (media === "pdf") meta = `${info.frame_count} 页${info.scanned ? " · 扫描件" : ""}`;
-  if (media === "docx") meta = info.frame_count ? `${info.frame_count} 页` : (info.preview === false ? "无页面预览" : "正在排版…");
+  if (media === "pdf") meta = t("meta.pdf", { n: info.frame_count }) + (info.scanned ? t("meta.scanned") : "");
+  if (media === "docx") meta = info.frame_count ? t("meta.docx", { n: info.frame_count }) : t(info.preview === false ? "meta.nopreview" : "meta.layout");
   $("video-meta").textContent = meta;
   const slider = $("frame-slider");
   slider.max = Math.max(0, (info.frame_count || 1) - 1);
@@ -315,8 +323,8 @@ function updateFrameControls() {
 }
 
 function frameLabel(index) {
-  if (isPaged()) return `第 ${+index + 1} / ${state.session?.info.frame_count || 1} 页`;
-  return `第 ${index} 帧`;
+  if (isPaged()) return t("frame.page", { n: +index + 1, total: state.session?.info.frame_count || 1 });
+  return t("frame.label", { n: index });
 }
 
 function closeEditor() {
@@ -329,11 +337,7 @@ function closeEditor() {
 
 async function runDetection() {
   const media = state.session.media;
-  setBusy({
-    image: "正在自动识别水印…首次会加载识别模型，约需半分钟",
-    pdf: "正在分析 PDF 里的水印…首次会加载识别模型，约需半分钟",
-    docx: "正在分析 Word 文档，并用 Word 排版出页面预览…",
-  }[media] || "正在自动检测水印…首次会加载 SAM 2.1 模型，约需半分钟");
+  setBusy(["image", "pdf", "docx"].includes(media) ? `busy.detect.${media}` : "busy.detect.video");
   $("stage").hidden = false;
   try {
     const data = await (await api(`/api/sessions/${state.session.session_id}/detect`, { method: "POST" })).json();
@@ -343,13 +347,9 @@ async function runDetection() {
       for (const o of state.objects) if (o.preselect) state.selected.add(o.id);
       if (data.note) toast(data.note, true);
       else if (!state.objects.length) {
-        toast({
-          image: "没有识别到水印。可以在图片上拖框圈住它。",
-          pdf: "没有找到水印。如果水印印在扫描页上，请在页面上框住它。",
-          docx: "没有找到 Word 水印（页眉里的文字、图片水印，或插图里的水印）。",
-        }[media]);
+        toast(t({ image: "toast.noneImage", pdf: "toast.nonePdf", docx: "toast.noneDocx" }[media]));
       } else if (!state.selected.size) {
-        toast("找到的都是没确认的候选，没有默认勾选；看看“水印范围”再决定。");
+        toast(t("toast.unconfirmed"));
       }
       return;
     }
@@ -361,7 +361,7 @@ async function runDetection() {
       const boxArea = o.bbox[2] * o.bbox[3];
       if (o.refined && boxArea <= 0.025 * frameArea && (o.score || 0) >= top * 0.75) state.selected.add(o.id);
     });
-    if (!data.sam_used && state.status?.sam?.unavailable) toast(`轮廓精修未启用：${state.status.sam.unavailable}`);
+    if (!data.sam_used && state.status?.sam?.unavailable) toast(t("toast.samOff", { reason: state.status.sam.unavailable }));
   } catch (e) {
     toast(e.message, true);
   } finally {
@@ -405,7 +405,7 @@ function refreshStage() {
   }
   const loader = new Image();
   loader.onload = () => { if (ticket === stageRequest) { img.src = src; drawOverlay(); } };
-  loader.onerror = () => { if (ticket === stageRequest) toast("读取画面失败。", true); };
+  loader.onerror = () => { if (ticket === stageRequest) toast(t("toast.frameFailed"), true); };
   loader.src = src;
   $("frame-label").textContent = frameLabel(state.frame);
 }
@@ -452,7 +452,7 @@ function toVideo(p) {
 }
 
 async function addObject(payload) {
-  setBusy("正在用 SAM 2.1 找出水印轮廓…");
+  setBusy("busy.segment");
   try {
     const obj = await (await api(`/api/sessions/${state.session.session_id}/objects`, {
       json: { frame_index: state.frame, track: state.session.media === "pdf", ...payload },
@@ -508,18 +508,10 @@ function renderObjects() {
   $("objects-empty").hidden = state.objects.length > 0;
   const media = state.session?.media || "video";
   const samOff = state.status?.sam?.unavailable;
-  const emptyText = {
-    image: ["没有识别到水印。", "在上面的图片里拖一个框圈住水印，SAM 2.1 会自动找出它的轮廓；也可以点一下水印。"],
-    pdf: ["没有找到水印。", "如果水印印在页面上没被识别出来，在页面上拖框圈住它。"],
-    docx: ["没有找到 Word 水印。", "支持 Word / WPS 添加的文字水印、图片水印，页眉页脚里衬于文字下方的图形，以及插图里印着的水印。"],
-  }[media] || ["还没有水印区域。", "在上面的画面里拖一个框圈住水印，SAM 2.1 会自动找出它的轮廓。"];
-  $("objects-empty-title").textContent = emptyText[0];
-  $("objects-empty-text").textContent = emptyText[1];
-  $("objects-hint").textContent = {
-    pdf: "勾选要删除的对象；扫描件上的水印在页面上拖框。",
-    docx: "勾选要删除的水印对象。",
-    image: "勾选要去除的水印；漏掉的在图片上拖框补上。",
-  }[media] || "勾选要去除的区域；没找到就在画面上拖一个框。";
+  const kind = ["image", "pdf", "docx"].includes(media) ? media : "video";
+  $("objects-empty-title").textContent = t(`empty.${kind}.title`);
+  $("objects-empty-text").textContent = t(`empty.${kind}.text`);
+  $("objects-hint").textContent = t(`objects.hint.${kind}`);
   // Long candidate lists bury the useful ones: show the top few unless asked for more.
   const autos = state.objects.filter((o) => o.kind === "auto");
   const hiddenAutos = state.showAllCandidates ? [] : autos.slice(4).filter((o) => !state.selected.has(o.id));
@@ -530,22 +522,23 @@ function renderObjects() {
     item.className = "object-item" + (struct ? " struct" : "") + (state.selected.has(obj.id) ? " selected" : "");
     let description;
     if (struct) {
-      description = `从文件中删除 · ${obj.detail || ""}`;
+      description = t("object.struct", { detail: obj.detail || "" });
     } else if (obj.kind === "media") {
       description = obj.detail || "";
     } else {
       const [x, y, w, h] = obj.bbox;
-      const kind = obj.kind === "auto" ? (obj.detail || (obj.refined ? "自动检测 · 已精修轮廓" : "自动检测")) : "手动选择";
-      const page = media === "pdf" ? `画在第 ${(obj.page || 0) + 1} 页 · ` : "";
-      description = `${kind} · ${page}位置 ${x},${y} · ${w}×${h}`;
+      const kind = obj.kind === "auto" ? (obj.detail || t(obj.refined ? "object.autoRefined" : "object.auto")) : t("object.manual");
+      const page = media === "pdf" ? t("object.onPage", { n: (obj.page || 0) + 1 }) : "";
+      description = t("object.position", { kind, page, x, y, w, h });
     }
     item.innerHTML = `
-      <input type="checkbox" aria-label="去除 ${obj.label}">
+      <input type="checkbox">
       <div class="object-main"><b></b><small></small></div>
       <div class="object-actions"></div>`;
     item.querySelector("b").textContent = obj.label;
     item.querySelector("small").textContent = description;
     const check = item.querySelector("input");
+    check.setAttribute("aria-label", t("object.remove", { label: obj.label }));
     check.checked = state.selected.has(obj.id);
     check.addEventListener("change", () => {
       if (check.checked) state.selected.add(obj.id); else state.selected.delete(obj.id);
@@ -555,8 +548,8 @@ function renderObjects() {
       refreshStage();
     });
     const actions = item.querySelector(".object-actions");
-    const toggleText = media === "pdf" && !struct ? ["每一页", "打开：每一页的同一位置都修补；关闭：只修补画框的这一页"]
-      : (media === "video" && obj.prompt && !samOff ? ["随画面移动", "水印位置会变化时打开：逐帧跟踪，处理会慢一些"] : null);
+    const toggleText = media === "pdf" && !struct ? [t("object.everyPage"), t("object.everyPageTip")]
+      : (media === "video" && obj.prompt && !samOff ? [t("object.follow"), t("object.followTip")] : null);
     if (toggleText) {
       const label = document.createElement("label");
       label.className = "track-toggle";
@@ -578,7 +571,7 @@ function renderObjects() {
     del.className = "icon-button";
     del.type = "button";
     del.textContent = "×";
-    del.setAttribute("aria-label", `删除 ${obj.label}`);
+    del.setAttribute("aria-label", t("object.delete", { label: obj.label }));
     del.addEventListener("click", async () => {
       try {
         await api(`/api/sessions/${state.session.session_id}/objects/${obj.id}`, { method: "DELETE" });
@@ -593,7 +586,7 @@ function renderObjects() {
     list.appendChild(item);
   }
   if (hiddenAutos.length) {
-    const more = makeButton(`显示其余 ${hiddenAutos.length} 个候选`, "text-button more-button", () => { state.showAllCandidates = true; renderObjects(); });
+    const more = makeButton(t("objects.more", { n: hiddenAutos.length }), "text-button more-button", () => { state.showAllCandidates = true; renderObjects(); });
     list.appendChild(more);
   }
   updateActions();
@@ -616,8 +609,8 @@ async function runPreview() {
   if (!state.selected.size) return;
   const key = JSON.stringify([state.frame, [...state.selected].sort(), state.engine, requestSettings()]);
   if (state.previewUrl && key === state.previewKey) { setView("preview"); refreshStage(); return; }
-  setBusy(state.session.media === "docx" ? "正在用 Word 排版去除后的页面…"
-    : (needsEngine() && state.engine === "minimax" ? "正在生成预览…首次加载扩散模型约需一分钟" : "正在生成预览…"));
+  setBusy(state.session.media === "docx" ? "busy.previewDocx"
+    : (needsEngine() && state.engine === "minimax" ? "busy.previewMinimax" : "busy.preview"));
   try {
     const res = await api(`/api/sessions/${state.session.session_id}/preview`, {
       json: { object_ids: [...state.selected], frame_index: state.frame, engine: state.engine, settings: requestSettings() },
@@ -642,7 +635,7 @@ async function runJob() {
     await api("/api/jobs", {
       json: { session_id: state.session.session_id, object_ids: [...state.selected], engine: state.engine, settings: requestSettings() },
     });
-    toast("已加入任务列表，处理完成后可以下载。");
+    toast(t("toast.queued"));
     await refreshJobs();
     document.querySelector(".queue-section").scrollIntoView({ behavior: "smooth", block: "start" });
   } catch (e) {
@@ -655,10 +648,10 @@ async function runJob() {
 // ---------------------------------------------------------------- jobs
 
 function jobStatusText(job) {
-  if (job.state === "running") return `${job.stage} · ${Math.round(job.progress * 100)}%`;
-  if (job.state === "queued") return "排队中";
-  if (job.state === "done") return `已完成 · ${job.output_name}`;
-  if (job.state === "failed") return `失败：${job.message}`;
+  if (job.state === "running") return t("job.running", { stage: job.stage, pct: Math.round(job.progress * 100) });
+  if (job.state === "queued") return t("job.queued");
+  if (job.state === "done") return t("job.done", { name: job.output_name });
+  if (job.state === "failed") return t("job.failed", { message: job.message });
   return job.stage;
 }
 
@@ -678,7 +671,7 @@ function renderJobs() {
         <div class="progress-track"><div class="progress-fill"></div></div><div class="queue-actions"></div>`;
       list.appendChild(item);
     }
-    const signature = `${job.state}|${job.output_name}`;
+    const signature = `${job.state}|${job.output_name}|${I18N.get()}`;
     item.className = `queue-item ${job.state}`;
     item.querySelector("h3").textContent = job.title;
     item.querySelector(".queue-meta").textContent = new Date(job.created * 1000).toLocaleString();
@@ -692,27 +685,27 @@ function renderJobs() {
       const actions = item.querySelector(".queue-actions");
       actions.innerHTML = "";
       if (job.state === "running" || job.state === "queued") {
-        actions.appendChild(makeButton("取消", "text-button", () => api(`/api/jobs/${job.id}/cancel`, { method: "POST" }).then(refreshJobs).catch((e) => toast(e.message, true))));
+        actions.appendChild(makeButton(t("job.cancel"), "text-button", () => api(`/api/jobs/${job.id}/cancel`, { method: "POST" }).then(refreshJobs).catch((e) => toast(e.message, true))));
       }
       if (job.state === "done") {
         const ext = (job.output_name.match(/\.[^.]+$/) || [""])[0].toLowerCase();
-        if (ext === ".mp4") actions.appendChild(makeButton("播放", "quiet-button", () => togglePlayer(item, job)));
-        if (IMAGE_EXT.has(ext)) actions.appendChild(makeButton("查看", "quiet-button", () => toggleImage(item, job)));
+        if (ext === ".mp4") actions.appendChild(makeButton(t("job.play"), "quiet-button", () => togglePlayer(item, job)));
+        if (IMAGE_EXT.has(ext)) actions.appendChild(makeButton(t("job.view"), "quiet-button", () => toggleImage(item, job)));
         if (ext === ".pdf") {
           const open = document.createElement("a");
           open.className = "quiet-button";
           open.href = `/api/jobs/${job.id}/download?inline=true`;
           open.target = "_blank";
           open.rel = "noopener";
-          open.textContent = "打开";
+          open.textContent = t("job.open");
           actions.appendChild(open);
         }
         const a = document.createElement("a");
         a.className = "text-button";
         a.href = `/api/jobs/${job.id}/download`;
-        a.textContent = "下载";
+        a.textContent = t("job.download");
         actions.appendChild(a);
-        actions.appendChild(makeButton("打开文件夹", "text-button", () => api(`/api/jobs/${job.id}/reveal`, { method: "POST" }).catch((e) => toast(e.message, true))));
+        actions.appendChild(makeButton(t("job.reveal"), "text-button", () => api(`/api/jobs/${job.id}/reveal`, { method: "POST" }).catch((e) => toast(e.message, true))));
       }
     }
   }
@@ -776,7 +769,7 @@ function wire() {
   $("settings-toggle").addEventListener("click", () => toggleSettings());
   $("settings-close").addEventListener("click", () => toggleSettings(false));
   for (const id of ["set-dilate", "set-feather", "set-crf", "set-steps", "set-opencv", "set-theme"]) $(id).addEventListener("change", saveSettings);
-  $("settings-reset").addEventListener("click", () => { store("wmc-settings", DEFAULTS); try { localStorage.removeItem("wmc-theme"); } catch (e) { /* ignore */ } loadSettings(); saveSettings(); toast("已恢复默认偏好。"); });
+  $("settings-reset").addEventListener("click", () => { store("wmc-settings", DEFAULTS); try { localStorage.removeItem("wmc-theme"); } catch (e) { /* ignore */ } loadSettings(); saveSettings(); toast(t("toast.reset")); });
 
   const zone = $("drop-zone");
   $("file-input").addEventListener("change", (ev) => setFile(ev.target.files[0] || null));
@@ -825,6 +818,23 @@ function wire() {
   window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(drawOverlay, 100); });
 }
 
+// Everything on screen re-renders in the new language; the page and its state stay.
+function relocalize() {
+  setFile(state.file);
+  if (state.session) {
+    renderEditorLabels();
+    updateFrameControls();
+    renderObjects();
+  }
+  if (state.busy) $("stage-busy-text").textContent = t(state.busy);
+  loadStatus();   // engine names come from the service in the chosen language
+  refreshJobs();
+}
+
+$("lang-slot").replaceWith(I18N.select());
+I18N.apply();
+I18N.onChange(relocalize);
+setFile(null);
 loadSettings();
 applyTheme(state.settings.theme);
 wire();

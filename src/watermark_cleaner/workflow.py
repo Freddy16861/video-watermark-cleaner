@@ -12,6 +12,7 @@ import cv2
 import numpy as np
 
 from .engines import Engine, create_engine
+from .i18n import tr
 from .image_io import IMAGE_SUFFIXES, read_image
 from .masking import MaskTrack
 from .session import SessionData
@@ -109,7 +110,7 @@ def build_track(session: SessionData, object_ids: List[str],
 
     tracks: List[MaskTrack] = []
     for n, obj in enumerate(moving, 1):
-        label = f"跟踪移动水印 {n}/{len(moving)}"
+        label = tr("跟踪移动水印 {n}/{total}", n=n, total=len(moving))
         tracker = SamTracker.shared()
         tracks.append(tracker.track(
             session.video_path, object_prompt(obj),
@@ -249,7 +250,7 @@ AUTO_PAGE_LIMIT = 12      # scanned pages compared / pictures checked per docume
 
 def _entry(label: str, finding, mask: np.ndarray, **extra) -> Tuple[dict, np.ndarray]:
     x, y, w, h = cv2.boundingRect((mask > 0).astype(np.uint8))
-    detail = "AI 识别 · " + ("已确认" if finding.confirmed else "未确认，预览后再决定")
+    detail = tr("AI 识别") + " · " + tr("已确认" if finding.confirmed else "未确认，预览后再决定")
     entry = {"id": uuid4_hex(), "kind": "auto", "label": label, "detail": detail,
              "bbox": [int(x), int(y), int(w), int(h)], "area": int((mask > 0).sum()), "score": None,
              "track": False, "prompt": None, "refined": True, "preselect": bool(finding.confirmed), "page": 0}
@@ -314,7 +315,7 @@ def find_on_pdf(session: SessionData) -> List[Tuple[dict, np.ndarray]]:
             mask = pl.to_page(local, view)
             if not (mask > 0).any():
                 continue
-            found.append(_entry(f"第 {index + 1} 页插图里的{f.label}", f, mask, page=index))
+            found.append(_entry(tr("第 {page} 页插图里的{label}", page=index + 1, label=f.label), f, mask, page=index))
     return found
 
 
@@ -332,9 +333,9 @@ def find_on_docx(session: SessionData) -> List[Tuple[dict, np.ndarray]]:
     for name, data in pictures:
         image = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
         for f in find_in_image(image):
-            entry, mask = _entry(f"插图 {Path(name).name} 里的{f.label}", f, f.mask)
+            entry, mask = _entry(tr("插图 {name} 里的{label}", name=Path(name).name, label=f.label), f, f.mask)
             entry.update({"kind": "media", "key": name})
-            entry["detail"] += " · 修补后放回文档"
+            entry["detail"] += " · " + tr("修补后放回文档")
             found.append((entry, mask))
     return found
 

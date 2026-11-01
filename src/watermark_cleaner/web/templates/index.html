@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Fremover · 去水印</title>
+  <title>Fremover · Watermark remover</title>
   <script>
     try { const t = localStorage.getItem("wmc-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}
   </script>
@@ -13,93 +13,94 @@
 <body>
 <div class="shell">
   <header>
-    <a class="brand" href="/"><span class="brand-mark">F.</span>Fremover<span class="local-tag">本机</span></a>
+    <a class="brand" href="/"><span class="brand-mark">F.</span>Fremover<span class="local-tag" data-i18n="brand.local">Local</span></a>
     <div class="header-actions">
-      <span id="service-status" class="service-status">正在连接…</span>
-      <button id="theme-toggle" class="icon-button" type="button" title="切换浅色 / 深色" aria-label="切换主题">◐</button>
-      <button id="settings-toggle" class="quiet-button" type="button" aria-expanded="false" aria-controls="settings-panel">偏好设置</button>
+      <span id="service-status" class="service-status" data-i18n="status.connecting">Connecting…</span>
+      <span id="lang-slot"></span>
+      <button id="theme-toggle" class="icon-button" type="button" data-i18n-title="theme.toggle" data-i18n-aria="theme.aria">◐</button>
+      <button id="settings-toggle" class="quiet-button" type="button" aria-expanded="false" aria-controls="settings-panel" data-i18n="settings.open">Preferences</button>
     </div>
   </header>
 
   <section class="intro">
-    <div class="eyebrow">CLEAN FRAMES, KEEP THE STORY</div>
-    <h1>去掉水印，<br>留下画面本身。</h1>
-    <p>视频、图片、PDF、Word 都能处理：视频参考前后帧补回画面，图片用 AI 修补，文档里的水印对象直接从文件中删除。</p>
+    <div class="eyebrow" data-i18n="intro.eyebrow">CLEAN FRAMES, KEEP THE STORY</div>
+    <h1 data-i18n-html="intro.title">Remove the watermark,<br>keep the picture.</h1>
+    <p data-i18n="intro.text"></p>
   </section>
 
   <section class="workspace">
     <!-- Step 1: choose a file -->
     <div id="composer" class="composer card">
-      <div class="composer-top"><span>选择文件</span><span class="shortcut">视频 · 图片 · PDF · WORD</span></div>
+      <div class="composer-top"><span data-i18n="composer.title">Choose a file</span><span class="shortcut" data-i18n="composer.kinds">VIDEO · IMAGE · PDF · WORD</span></div>
       <label id="drop-zone" class="drop-zone" for="file-input">
         <input id="file-input" type="file" accept="video/*,.mkv,.flv,.ts,image/*,.pdf,.docx,.doc,.wps,.rtf" class="sr-only">
         <span class="drop-icon" aria-hidden="true">↑</span>
-        <strong id="drop-title">把视频、图片、PDF 或 Word 拖到这里，或点击选择</strong>
-        <small id="drop-hint">文件只在这台电脑上处理</small>
+        <strong id="drop-title"></strong>
+        <small id="drop-hint"></small>
       </label>
       <div class="input-tools">
-        <span id="file-summary">还没有选择文件</span>
-        <button id="clear-file" class="text-button" type="button" hidden>清空</button>
+        <span id="file-summary"></span>
+        <button id="clear-file" class="text-button" type="button" data-i18n="file.clear" hidden>Clear</button>
       </div>
       <div class="download-options">
-        <fieldset class="mode-switch" id="engine-switch" aria-label="去除引擎"></fieldset>
-        <label id="detect-label" class="quality-label">定位水印
+        <fieldset class="mode-switch" id="engine-switch" data-i18n-aria="engine.aria"></fieldset>
+        <label id="detect-label" class="quality-label"><span data-i18n="detect.label">Find watermark</span>
           <select id="detect-mode">
-            <option value="auto">自动检测</option>
-            <option value="manual">我来框选</option>
+            <option value="auto" data-i18n="detect.auto">Detect automatically</option>
+            <option value="manual" data-i18n="detect.manual">I'll select it</option>
           </select>
         </label>
       </div>
-      <button id="upload-button" class="primary-button wide" type="button" disabled><span>上传并定位水印</span><span>→</span></button>
+      <button id="upload-button" class="primary-button wide" type="button" disabled><span></span><span>→</span></button>
       <p id="engine-note" class="small-note"></p>
     </div>
 
     <!-- Step 2: pick the watermark, preview, run -->
     <div id="editor" class="editor card" hidden>
       <div class="editor-head">
-        <div class="result-meta"><span id="media-kind">当前视频</span><span id="video-meta"></span></div>
-        <button id="change-video" class="text-button" type="button">换一个文件</button>
+        <div class="result-meta"><span id="media-kind"></span><span id="video-meta"></span></div>
+        <button id="change-video" class="text-button" type="button" data-i18n="editor.change">Choose another file</button>
       </div>
       <h2 id="video-title" class="editor-title"></h2>
 
       <div class="stage-tools">
-        <fieldset class="mode-switch" id="tool-switch" aria-label="选择方式">
-          <label><input type="radio" name="tool" value="box" checked><span>拖框选择</span></label>
-          <label><input type="radio" name="tool" value="point"><span>点选</span></label>
+        <fieldset class="mode-switch" id="tool-switch" data-i18n-aria="tool.aria">
+          <label><input type="radio" name="tool" value="box" checked><span data-i18n="tool.box">Drag a box</span></label>
+          <label><input type="radio" name="tool" value="point"><span data-i18n="tool.point">Click</span></label>
         </fieldset>
-        <fieldset class="mode-switch" id="view-switch" aria-label="画面">
-          <label id="view-mask"><input type="radio" name="view" value="mask" checked><span>水印范围</span></label>
-          <label><input type="radio" name="view" value="original"><span id="view-original-text">原画面</span></label>
-          <label><input type="radio" name="view" value="preview"><span>去除效果</span></label>
+        <fieldset class="mode-switch" id="view-switch" data-i18n-aria="view.aria">
+          <label id="view-mask"><input type="radio" name="view" value="mask" checked><span data-i18n="view.mask">Watermark area</span></label>
+          <label><input type="radio" name="view" value="original"><span id="view-original-text"></span></label>
+          <label><input type="radio" name="view" value="preview"><span data-i18n="view.preview">Result</span></label>
         </fieldset>
       </div>
 
       <div id="stage" class="stage">
-        <img id="stage-image" alt="当前画面">
-        <canvas id="stage-canvas" aria-label="在画面上拖框或点击选择水印"></canvas>
-        <div id="stage-busy" class="stage-busy" hidden><span class="spinner"></span><span id="stage-busy-text">处理中…</span></div>
+        <img id="stage-image" data-i18n-aria="stage.alt" alt="">
+        <canvas id="stage-canvas" data-i18n-aria="stage.canvas"></canvas>
+        <div id="stage-busy" class="stage-busy" hidden><span class="spinner"></span><span id="stage-busy-text"></span></div>
       </div>
 
       <div id="frame-row" class="frame-row">
-        <button id="frame-prev" class="icon-button" type="button" aria-label="上一段">‹</button>
-        <input id="frame-slider" type="range" min="0" max="0" value="0" aria-label="选择帧或页">
-        <button id="frame-next" class="icon-button" type="button" aria-label="下一段">›</button>
-        <span id="frame-label" class="frame-label">第 0 帧</span>
+        <button id="frame-prev" class="icon-button" type="button" data-i18n-aria="frame.prev">‹</button>
+        <input id="frame-slider" type="range" min="0" max="0" value="0" data-i18n-aria="frame.slider">
+        <button id="frame-next" class="icon-button" type="button" data-i18n-aria="frame.next">›</button>
+        <span id="frame-label" class="frame-label"></span>
       </div>
 
       <div class="objects-head">
-        <strong>水印区域</strong><span id="object-count" class="count">0</span>
-        <span id="objects-hint" class="objects-hint">勾选要去除的区域；没找到就在画面上拖一个框。</span>
+        <strong data-i18n="objects.title">Watermark areas</strong><span id="object-count" class="count">0</span>
+        <span id="objects-hint" class="objects-hint"></span>
       </div>
       <div id="object-list" class="object-list"></div>
       <div id="objects-empty" class="empty-state compact">
         <span class="empty-icon">⌗</span>
-        <div><strong id="objects-empty-title">还没有水印区域。</strong><p id="objects-empty-text">在上面的画面里拖一个框圈住水印，SAM 2.1 会自动找出它的轮廓。</p></div>
+        <div><strong id="objects-empty-title"></strong><p id="objects-empty-text"></p></div>
       </div>
 
       <div class="editor-actions">
-        <button id="preview-button" class="quiet-button" type="button">预览这一帧</button>
-        <button id="run-button" class="primary-button wide" type="button"><span>开始去水印</span><span>→</span></button>
+        <button id="preview-button" class="quiet-button" type="button"></button>
+        <button id="run-button" class="primary-button wide" type="button"><span data-i18n="run.start">Remove watermark</span><span>→</span></button>
       </div>
       <p id="run-note" class="small-note"></p>
     </div>
@@ -107,45 +108,46 @@
     <!-- Preferences -->
     <aside id="settings-panel" class="settings-panel card" hidden>
       <div class="section-heading">
-        <h2>按你的素材调整</h2>
-        <button id="settings-close" class="icon-button" type="button" aria-label="关闭偏好设置">×</button>
+        <h2 data-i18n="settings.title">Tune for your footage</h2>
+        <button id="settings-close" class="icon-button" type="button" data-i18n-aria="settings.close">×</button>
       </div>
       <div class="eyebrow settings-group">MASK</div>
-      <div class="setting-row"><div>遮罩外扩<small>多盖住水印边缘的发光和描边，单位像素</small></div>
+      <div class="setting-row"><div><span data-i18n="settings.dilate"></span><small data-i18n="settings.dilateHint"></small></div>
         <input id="set-dilate" type="number" min="0" max="40" step="1"></div>
-      <div class="setting-row"><div>边缘羽化<small>修补区域与原画面过渡的宽度</small></div>
+      <div class="setting-row"><div><span data-i18n="settings.feather"></span><small data-i18n="settings.featherHint"></small></div>
         <input id="set-feather" type="number" min="0" max="40" step="1"></div>
       <div class="eyebrow settings-group">OUTPUT</div>
-      <div class="setting-row"><div>视频成品画质<small>H.264 编码，原音轨直接保留</small></div>
-        <select id="set-crf"><option value="12">接近无损</option><option value="16">高</option><option value="20">标准</option><option value="24">小文件</option></select></div>
+      <div class="setting-row"><div><span data-i18n="settings.crf"></span><small data-i18n="settings.crfHint"></small></div>
+        <select id="set-crf"><option value="12" data-i18n="settings.crf.12"></option><option value="16" data-i18n="settings.crf.16"></option><option value="20" data-i18n="settings.crf.20"></option><option value="24" data-i18n="settings.crf.24"></option></select></div>
       <div class="eyebrow settings-group">ENGINES</div>
-      <div class="setting-row"><div>MiniMax 采样步数<small>步数越多越细致，也越慢</small></div>
-        <select id="set-steps"><option value="6">6 步（推荐）</option><option value="12">12 步</option><option value="20">20 步</option></select></div>
-      <div class="setting-row"><div>OpenCV 算法<small>仅“无显卡”引擎使用</small></div>
+      <div class="setting-row"><div><span data-i18n="settings.steps"></span><small data-i18n="settings.stepsHint"></small></div>
+        <select id="set-steps"><option value="6" data-i18n="settings.steps.6"></option><option value="12" data-i18n="settings.steps.12"></option><option value="20" data-i18n="settings.steps.20"></option></select></div>
+      <div class="setting-row"><div><span data-i18n="settings.opencv"></span><small data-i18n="settings.opencvHint"></small></div>
         <select id="set-opencv"><option value="telea">Telea</option><option value="ns">Navier-Stokes</option></select></div>
-      <div class="setting-row"><div>界面主题</div>
-        <select id="set-theme"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></div>
-      <button id="settings-reset" class="text-button" type="button">恢复默认偏好</button>
-      <p class="small-note">偏好保存在此浏览器。成品保存在项目的 <code>output</code> 文件夹。</p>
+      <div class="setting-row"><div data-i18n="settings.theme"></div>
+        <select id="set-theme"><option value="system" data-i18n="settings.theme.system"></option><option value="light" data-i18n="settings.theme.light"></option><option value="dark" data-i18n="settings.theme.dark"></option></select></div>
+      <button id="settings-reset" class="text-button" type="button" data-i18n="settings.reset"></button>
+      <p class="small-note" data-i18n-html="settings.note"></p>
     </aside>
   </section>
 
   <section class="queue-section">
     <div class="section-heading">
-      <h2>去水印任务<span id="job-count" class="count">0</span></h2>
-      <button id="clear-jobs" class="text-button" type="button">清除已结束</button>
+      <h2><span data-i18n="jobs.title">Removal jobs</span><span id="job-count" class="count">0</span></h2>
+      <button id="clear-jobs" class="text-button" type="button" data-i18n="jobs.clear">Clear finished</button>
     </div>
     <div id="job-list"></div>
     <div id="jobs-empty" class="empty-state">
       <span class="empty-icon">↓</span>
-      <div><strong>准备好，就开始清理。</strong><p>处理进度、下载和打开成品文件夹都会显示在这里。</p></div>
+      <div><strong data-i18n="jobs.empty.title"></strong><p data-i18n="jobs.empty.text"></p></div>
     </div>
   </section>
 
-  <div class="platforms"><span>使用的模型</span>ProPainter<i>·</i>MiniMax-Remover<i>·</i>LaMa<i>·</i>Florence-2<i>·</i>SAM 2.1<i>·</i>OpenCV<i>·</i>PyMuPDF</div>
-  <footer><span>Fremover v{{VERSION}}</span><span>ProPainter 与 MiniMax-Remover 仅限非商业用途。请只处理你有权处理的文件。</span></footer>
+  <div class="platforms"><span data-i18n="footer.models">Models used</span>ProPainter<i>·</i>MiniMax-Remover<i>·</i>LaMa<i>·</i>Florence-2<i>·</i>SAM 2.1<i>·</i>OpenCV<i>·</i>PyMuPDF</div>
+  <footer><span>Fremover v{{VERSION}}</span><span data-i18n="footer.license"></span></footer>
 </div>
 <div id="toast" class="toast" role="status" hidden></div>
+<script src="/static/i18n.js?v={{VERSION}}"></script>
 <script src="/static/app.js?v={{VERSION}}"></script>
 </body>
 </html>

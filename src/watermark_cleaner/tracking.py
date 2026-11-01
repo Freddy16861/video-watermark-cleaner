@@ -18,6 +18,7 @@ import cv2
 import numpy as np
 
 from . import paths
+from .i18n import tr
 from .masking import MaskTrack
 from .video_io import iter_frames, probe
 
@@ -44,11 +45,11 @@ def unavailable_reason() -> Optional[str]:
     try:
         import torch
     except ImportError:
-        return "未安装 PyTorch"
+        return tr("未安装 PyTorch")
     if not torch.cuda.is_available():
-        return "未检测到可用的 NVIDIA 显卡（CUDA）"
+        return tr("未检测到可用的 NVIDIA 显卡（CUDA）")
     if not (paths.SAM2_WEIGHTS / "model.safetensors").exists():
-        return "缺少 SAM 2.1 权重，请运行 scripts/setup_models.py sam2"
+        return tr("缺少 SAM 2.1 权重，请运行 scripts/setup_models.py sam2")
     return None
 
 
@@ -72,7 +73,7 @@ class SamTracker:
             if cls._shared is None:
                 reason = unavailable_reason()
                 if reason:
-                    raise RuntimeError(f"SAM 2.1 不可用：{reason}")
+                    raise RuntimeError(tr("SAM 2.1 不可用：{reason}", reason=reason))
                 cls._shared = SamTracker()
             return cls._shared
 
@@ -133,7 +134,7 @@ class SamTracker:
         with torch.inference_mode():
             for i, frame in enumerate(frames):
                 if cancelled and cancelled():
-                    raise RuntimeError("任务已取消。")
+                    raise RuntimeError(tr("任务已取消。"))
                 h, w = frame.shape[:2]
                 rgb, scale = self._prepare(frame)
                 inputs = self.processor(images=rgb, device=self.device, return_tensors="pt")

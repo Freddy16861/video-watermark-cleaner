@@ -8,6 +8,7 @@ list watermark objects ("struct") that are deleted from the file instead of inpa
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import hashlib
 import logging
 import mimetypes
@@ -28,6 +29,7 @@ from pydantic import BaseModel, Field
 from .. import __version__, paths
 from ..detector import detect_static_watermark
 from ..engines import DEFAULT_DOCUMENT_ENGINE, DEFAULT_ENGINE, DEFAULT_IMAGE_ENGINE, ENGINES, describe_engines
+from ..i18n import get_language, set_language, tr
 from ..image_io import read_image, write_image
 from ..jobs import JobManager
 from ..masking import MaskTrack, solidify
@@ -57,7 +59,14 @@ SESSIONS = SessionManager()
 JOBS = JobManager()
 ENGINE_POOL = EnginePool()
 SAM_LOCK = asyncio.Lock()
-MEDIA_NAMES = {"video": "视频", "image": "图片", "pdf": "PDF", "docx": "Word 文档"}
+MEDIA_NAMES = {"video": "视频", "image": "图片", "pdf": "PDF", "docx": "Word 文档"}  # message ids, see tr()
+
+
+@app.middleware("http")
+async def ui_language(request, call_next):
+    """Messages follow the language the page sends (X-UI-Lang), English by default."""
+    set_language(request.headers.get("x-ui-lang") or request.query_params.get("lang"))
+    return await call_next(request)
 
 
 # -- helpers --------------------------------------------------------------------------
@@ -72,7 +81,7 @@ def _session(session_id: str):
 def _jpeg(image: np.ndarray, quality: int = 88) -> Response:
     ok, buf = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, quality])
     if not ok:
-        raise HTTPException(status_code=500, detail="无法编码图片。")
+        raise HTTPException(status_code=500, detail=tr("无法编码图片。"))
     return Response(content=buf.tobytes(), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
@@ -102,14 +111,14 @@ def _object_payload(obj: Dict[str, Any]) -> Dict[str, Any]:
 
 def _check_engine(name: str, media: str) -> None:
     if name not in ENGINES:
-        raise HTTPException(status_code=400, detail=f"未知引擎：{name}")
+        raise HTTPException(status_code=400, detail=tr("未知引擎：{name}", name=name))
     cls = ENGINES[name]
     need = "video" if media == "video" else "image"
     if need not in cls.media:
-        raise HTTPException(status_code=400, detail=f"{cls.label} 不能处理{MEDIA_NAMES.get(media, media)}，请换一个引擎。")
+        raise HTTPException(status_code=400, detail=tr("{engine} 不能处理{media}，请换一个引擎。", engine=tr(cls.label), media=tr(MEDIA_NAMES.get(media, media))))
     reason = cls.availability()
     if reason:
-        raise HTTPException(status_code=400, detail=f"{cls.label} 不可用：{reason}")
+        raise HTTPException(status_code=400, detail=tr("{engine} 不可用：{reason}", engine=tr(cls.label), reason=reason))
 
 
 def _engine_options(name: str, settings: "Settings") -> Dict[str, Any]:
@@ -121,7 +130,9 @@ def _engine_options(name: str, settings: "Settings") -> Dict[str, Any]:
 
 
 async def _in_thread(func, *args, **kwargs):
-    return await asyncio.get_running_loop().run_in_executor(None, partial(func, *args, **kwargs))
+    # run_in_executor does not carry context: copy it so the worker keeps the request's language
+    ctx = contextvars.copy_context()
+    return await asyncio.get_running_loop().run_in_executor(None, partial(ctx.run, func, *args, **kwargs))
 
 
 def _safe_stem(name: str) -> str:
@@ -205,11 +216,11 @@ async def create_session(file: UploadFile = File(...)) -> Dict[str, Any]:
     suffix = Path(original).suffix.lower()
     media = media_of(suffix)
     if media is None:
-        raise HTTPException(status_code=400, detail=f"不支持的文件类型 {suffix or '(无扩展名)'}，请上传视频、图片、PDF 或 Word 文档。")
+        raise HTTPException(status_code=400, detail=tr("不支持的文件类型 {suffix}，请上传视频、图片、PDF 或 Word 文档。", suffix=suffix or tr("(无扩展名)")))
     if media == "pdf" and pdf_unavailable_reason():
         raise HTTPException(status_code=400, detail=pdf_unavailable_reason())
     if suffix in WORD_LEGACY_SUFFIXES and word_unavailable_reason():
-        raise HTTPException(status_code=400, detail=f"{suffix} 需要先用 Word 转成 .docx（{word_unavailable_reason()}），请另存为 .docx 后上传。")
+        raise HTTPException(status_code=400, detail=tr("{suffix} 需要先用 Word 转成 .docx（{reason}），请另存为 .docx 后上传。", suffix=suffix, reason=word_unavailable_reason()))
     session = SESSIONS.create()
     target = session.directory / f"input{suffix}"
     async with aiofiles.open(target, "wb") as fh:
@@ -221,7 +232,7 @@ async def create_session(file: UploadFile = File(...)) -> Dict[str, Any]:
         info = await _in_thread(_probe_media, media, target)
     except Exception as exc:
         SESSIONS.cleanup(session.session_id)
-        raise HTTPException(status_code=400, detail=f"无法读取这个{MEDIA_NAMES[media]}：{exc}") from exc
+        raise HTTPException(status_code=400, detail=tr("无法读取这个{media}：{error}", media=tr(MEDIA_NAMES[media]), error=exc)) from exc
     meta = {"media": media, "video_filename": target.name, "original_name": original, "info": info, "objects": []}
     session.save_metadata(meta)
     return {"session_id": session.session_id, **meta}
@@ -231,7 +242,7 @@ def _probe_media(media: str, path: Path) -> Dict[str, Any]:
     if media == "video":
         info = probe(path)
         if info.frame_count <= 0 or info.width <= 0:
-            raise RuntimeError("视频没有可读取的画面。")
+            raise RuntimeError(tr("视频没有可读取的画面。"))
         return {"width": info.width, "height": info.height, "fps": info.fps, "frame_count": info.frame_count}
     if media == "image":
         image, _alpha = read_image(path)
@@ -240,7 +251,7 @@ def _probe_media(media: str, path: Path) -> Dict[str, Any]:
         doc = PdfDocument(path)
         try:
             if doc.page_count == 0:
-                raise RuntimeError("PDF 没有页面。")
+                raise RuntimeError(tr("PDF 没有页面。"))
             pages = [list(doc.page_size(i)) for i in range(doc.page_count)]
             return {"width": pages[0][0], "height": pages[0][1], "fps": 0, "frame_count": doc.page_count,
                     "pages": pages, "scanned": doc.looks_scanned()}
@@ -262,7 +273,7 @@ async def detect(session_id: str) -> Dict[str, Any]:
     try:
         result = await _in_thread(detect_static_watermark, session.video_path)
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"自动检测失败：{exc}") from exc
+        raise HTTPException(status_code=400, detail=tr("自动检测失败：{error}", error=exc)) from exc
     sam_used = False
     if sam_unavailable_reason() is None:
         async with SAM_LOCK:
@@ -281,7 +292,7 @@ async def detect(session_id: str) -> Dict[str, Any]:
     plausible = [c for c in result.candidates if c.area <= max_area]
     for n, cand in enumerate(plausible[:12], 1):
         entry = {
-            "id": cand.id[:16], "kind": "auto", "label": f"自动候选 {n}",
+            "id": cand.id[:16], "kind": "auto", "label": tr("自动候选 {n}", n=n),
             "bbox": list(cand.bbox), "area": cand.area, "score": round(cand.score, 4),
             "track": False, "prompt": None, "refined": cand.refined,
         }
@@ -307,7 +318,7 @@ async def _detect_document(session, media: str) -> Dict[str, Any]:
     try:
         found = await _in_thread(analyze)
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"分析文档失败：{exc}") from exc
+        raise HTTPException(status_code=400, detail=tr("分析文档失败：{error}", error=exc)) from exc
     meta = session.load_metadata()
     info = meta.get("info", {})
     if media == "docx" and info.get("preview"):
@@ -340,14 +351,14 @@ async def _detect_stills(session, media: str, added: List[Dict[str, Any]]) -> Di
     finder = {"image": find_on_image, "pdf": find_on_pdf, "docx": find_on_docx}[media]
     note = None
     if reason:
-        note = f"图片里的水印无法自动识别：{reason}。可以在画面上框选。"
+        note = tr("图片里的水印无法自动识别：{reason}。可以在画面上框选。", reason=reason)
     else:
         async with SAM_LOCK:
             try:
                 found = await _in_thread(finder, session)
             except Exception as exc:  # the document objects found so far are still useful
                 LOGGER.exception("自动识别失败")
-                found, note = [], f"自动识别图片里的水印失败：{exc}"
+                found, note = [], tr("自动识别图片里的水印失败：{error}", error=exc)
         for entry, mask in found:
             added.append(_object_payload(session.add_object(entry, mask)))
     return {"objects": added, "sam_used": False, "info": session.load_metadata().get("info"), "note": note}
@@ -401,12 +412,12 @@ async def add_object(session_id: str, req: SegmentRequest) -> Dict[str, Any]:
     session = _session(session_id)
     reason = sam_unavailable_reason()
     if reason:
-        raise HTTPException(status_code=400, detail=f"无法使用框选/点选：{reason}")
+        raise HTTPException(status_code=400, detail=tr("无法使用框选/点选：{reason}", reason=reason))
     if not req.points and not req.box:
-        raise HTTPException(status_code=400, detail="请在画面上点一下或拖一个框。")
+        raise HTTPException(status_code=400, detail=tr("请在画面上点一下或拖一个框。"))
     media = session_media(session)
     if media == "docx":
-        raise HTTPException(status_code=400, detail="Word 文档请在列表里勾选识别出的水印；它们会从文件里直接删除。")
+        raise HTTPException(status_code=400, detail=tr("Word 文档请在列表里勾选识别出的水印；它们会从文件里直接删除。"))
     page = max(0, req.frame_index) if media == "pdf" else 0
     prompt = Prompt(frame_index=page if media != "video" else req.frame_index,
                     points=[(p[0], p[1], bool(p[2]) if len(p) > 2 else True) for p in req.points],
@@ -417,15 +428,15 @@ async def add_object(session_id: str, req: SegmentRequest) -> Dict[str, Any]:
             tracker = await _in_thread(SamTracker.shared)
             mask = await _in_thread(tracker.segment, frame, prompt)
         except Exception as exc:
-            raise HTTPException(status_code=500, detail=f"分割失败：{exc}") from exc
+            raise HTTPException(status_code=500, detail=tr("分割失败：{error}", error=exc)) from exc
     if not (mask > 0).any():
-        raise HTTPException(status_code=422, detail="这个位置没有分割出物体，换个位置或改用拖框试试。")
+        raise HTTPException(status_code=422, detail=tr("这个位置没有分割出物体，换个位置或改用拖框试试。"))
     if media != "video":  # stills: a solid shape inpaints cleaner than a ragged one
         mask = solidify(mask, max(2, min(frame.shape[:2]) // 300))
     x, y, w, h = cv2.boundingRect((mask > 0).astype(np.uint8))
     manual = sum(1 for o in session.objects() if o.get("kind") == "manual") + 1
     entry = {
-        "id": uuid.uuid4().hex[:16], "kind": "manual", "label": f"手动选区 {manual}",
+        "id": uuid.uuid4().hex[:16], "kind": "manual", "label": tr("手动选区 {n}", n=manual),
         "bbox": [int(x), int(y), int(w), int(h)], "area": int((mask > 0).sum()), "score": None,
         "track": req.track if media != "image" else False, "refined": True, "page": page,
         "prompt": {"frame_index": req.frame_index, "points": [list(p) for p in prompt.points],
@@ -441,7 +452,7 @@ async def patch_object(session_id: str, object_id: str, req: ObjectPatch) -> Dic
     try:
         return _object_payload(session.update_object(object_id, **changes))
     except KeyError as exc:
-        raise HTTPException(status_code=404, detail="水印区域不存在。") from exc
+        raise HTTPException(status_code=404, detail=tr("水印区域不存在。")) from exc
 
 
 @app.delete("/api/sessions/{session_id}/objects/{object_id}")
@@ -450,7 +461,7 @@ async def delete_object(session_id: str, object_id: str) -> Dict[str, Any]:
     try:
         session.remove_object(object_id)
     except KeyError as exc:
-        raise HTTPException(status_code=404, detail="水印区域不存在。") from exc
+        raise HTTPException(status_code=404, detail=tr("水印区域不存在。")) from exc
     return {"ok": True}
 
 
@@ -460,7 +471,7 @@ async def preview(session_id: str, req: PreviewRequest) -> Response:
     media = session_media(session)
     struct, pixel = split_selection(session, req.object_ids)
     if not struct and not pixel:
-        raise HTTPException(status_code=400, detail="请至少选择一个水印区域。")
+        raise HTTPException(status_code=400, detail=tr("请至少选择一个水印区域。"))
     if media == "video":
         return await _preview_video(session, req, pixel)
 
@@ -471,19 +482,19 @@ async def preview(session_id: str, req: PreviewRequest) -> Response:
     try:
         frame = await _in_thread(load_still, session, index, keys)
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"预览失败：{exc}") from exc
+        raise HTTPException(status_code=500, detail=tr("预览失败：{error}", error=exc)) from exc
     mask = still_mask(session, pixel, index, frame.shape[:2]) if pixel else None
     if mask is None or not (mask > 0).any():
         return _jpeg(frame, 92)
     _check_engine(req.engine, media)
     lock = ENGINE_POOL.lock(req.engine)
     if not lock.acquire(timeout=0.5):
-        raise HTTPException(status_code=409, detail="这个引擎正在处理任务，等任务结束后再预览，或换一个引擎。")
+        raise HTTPException(status_code=409, detail=tr("这个引擎正在处理任务，等任务结束后再预览，或换一个引擎。"))
     try:
         engine = await _in_thread(ENGINE_POOL.get, req.engine, **_engine_options(req.engine, req.settings))
         cleaned = await _in_thread(clean_still, frame, mask, engine, req.settings.dilate, req.settings.feather)
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"预览失败：{exc}") from exc
+        raise HTTPException(status_code=500, detail=tr("预览失败：{error}", error=exc)) from exc
     finally:
         lock.release()
     return _jpeg(cleaned, 92)
@@ -498,7 +509,7 @@ async def _preview_docx(session, req: "PreviewRequest", index: int, struct, pixe
             _check_engine(req.engine, "docx")
             lock = ENGINE_POOL.lock(req.engine)
             if not lock.acquire(timeout=0.5):
-                raise HTTPException(status_code=409, detail="这个引擎正在处理任务，等任务结束后再预览，或换一个引擎。")
+                raise HTTPException(status_code=409, detail=tr("这个引擎正在处理任务，等任务结束后再预览，或换一个引擎。"))
             try:
                 engine = await _in_thread(ENGINE_POOL.get, req.engine, **_engine_options(req.engine, req.settings))
                 replacements = await _in_thread(docx_replacements, session, pixel, lambda image, mask: clean_still(
@@ -511,7 +522,7 @@ async def _preview_docx(session, req: "PreviewRequest", index: int, struct, pixe
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"预览失败：{exc}") from exc
+        raise HTTPException(status_code=500, detail=tr("预览失败：{error}", error=exc)) from exc
     return _jpeg(frame, 92)
 
 
@@ -526,7 +537,7 @@ async def _preview_video(session, req: "PreviewRequest", pixel: List[Dict[str, A
 
     lock = ENGINE_POOL.lock(req.engine)
     if not lock.acquire(timeout=0.5):
-        raise HTTPException(status_code=409, detail="这个引擎正在处理任务，等任务结束后再预览，或换一个引擎。")
+        raise HTTPException(status_code=409, detail=tr("这个引擎正在处理任务，等任务结束后再预览，或换一个引擎。"))
     try:
         engine = await _in_thread(ENGINE_POOL.get, req.engine, **_engine_options(req.engine, req.settings))
         _, cleaned = await _in_thread(preview_frame, session.video_path, track, engine, req.frame_index,
@@ -534,7 +545,7 @@ async def _preview_video(session, req: "PreviewRequest", pixel: List[Dict[str, A
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"预览失败：{exc}") from exc
+        raise HTTPException(status_code=500, detail=tr("预览失败：{error}", error=exc)) from exc
     finally:
         lock.release()
     return _jpeg(cleaned, 92)
@@ -548,7 +559,7 @@ async def create_job(req: JobRequest) -> Dict[str, Any]:
     media = session_media(session)
     struct, pixel = split_selection(session, req.object_ids)
     if not struct and not pixel:
-        raise HTTPException(status_code=400, detail="请至少选择一个水印区域。")
+        raise HTTPException(status_code=400, detail=tr("请至少选择一个水印区域。"))
     if pixel:
         _check_engine(req.engine, media)
     meta = session.load_metadata()
@@ -559,7 +570,7 @@ async def create_job(req: JobRequest) -> Dict[str, Any]:
     elif media == "docx":
         suffix = ".docx"
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    output = OUTPUT_DIR / f"{_safe_stem(original)}_去水印_{uuid.uuid4().hex[:6]}{suffix}"
+    output = OUTPUT_DIR / f"{_safe_stem(original)}_{tr('去水印')}_{uuid.uuid4().hex[:6]}{suffix}"
     settings, engine_name, object_ids = req.settings, req.engine, list(req.object_ids)
 
     def engine_for(job):
@@ -647,7 +658,7 @@ async def list_jobs() -> List[Dict[str, Any]]:
 async def cancel_job(job_id: str) -> Dict[str, Any]:
     job = JOBS.get(job_id)
     if job is None:
-        raise HTTPException(status_code=404, detail="任务不存在。")
+        raise HTTPException(status_code=404, detail=tr("任务不存在。"))
     JOBS.cancel(job_id)
     return job.to_dict()
 
@@ -662,7 +673,7 @@ async def clear_finished_jobs() -> Dict[str, Any]:
 async def download(job_id: str, inline: bool = False) -> FileResponse:
     job = JOBS.get(job_id)
     if job is None or job.state != "done" or job.output is None or not job.output.exists():
-        raise HTTPException(status_code=404, detail="成品不存在。")
+        raise HTTPException(status_code=404, detail=tr("成品不存在。"))
     media_type = mimetypes.guess_type(job.output.name)[0] or "application/octet-stream"
     return FileResponse(job.output, media_type=media_type,
                         filename=None if inline else job.output.name,
@@ -677,7 +688,7 @@ async def reveal(job_id: str) -> Dict[str, Any]:
 
     job = JOBS.get(job_id)
     if job is None or job.output is None or not job.output.exists():
-        raise HTTPException(status_code=404, detail="成品不存在。")
+        raise HTTPException(status_code=404, detail=tr("成品不存在。"))
     if sys.platform == "win32":
         subprocess.Popen(["explorer", "/select,", str(job.output)])
     return {"path": str(job.output)}
@@ -686,4 +697,4 @@ async def reveal(job_id: str) -> Dict[str, Any]:
 @app.exception_handler(Exception)
 async def unhandled(_request, exc: Exception) -> JSONResponse:
     LOGGER.exception("未处理的错误：%s", exc)
-    return JSONResponse(status_code=500, content={"detail": f"服务出错：{exc}"})
+    return JSONResponse(status_code=500, content={"detail": tr("服务出错：{error}", error=exc)})

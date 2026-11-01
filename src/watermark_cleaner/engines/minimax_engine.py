@@ -9,6 +9,7 @@ from __future__ import annotations
 import numpy as np
 
 from .. import paths
+from ..i18n import tr
 from .base import Engine, EngineSpec, cuda_unavailable_reason
 
 
@@ -31,10 +32,10 @@ class MiniMaxEngine(Engine):
         if reason:
             return reason
         if not (paths.MINIMAX_CODE / "pipeline_minimax_remover.py").exists():
-            return "缺少 MiniMax-Remover 代码，请运行 scripts/setup_models.py minimax"
+            return tr("缺少 MiniMax-Remover 代码，请运行 scripts/setup_models.py minimax")
         for sub in ("vae", "transformer", "scheduler"):
             if not (paths.MINIMAX_WEIGHTS / sub).is_dir():
-                return "缺少 MiniMax-Remover 权重，请运行 scripts/setup_models.py minimax"
+                return tr("缺少 MiniMax-Remover 权重，请运行 scripts/setup_models.py minimax")
         return None
 
     def load(self) -> None:

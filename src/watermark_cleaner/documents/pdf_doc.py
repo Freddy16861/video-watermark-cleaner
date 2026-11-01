@@ -26,6 +26,8 @@ from typing import Callable, Dict, Iterable, List, Optional, Sequence, Set, Tupl
 import cv2
 import numpy as np
 
+from ..i18n import tr
+
 VIEW_DPI = 144                 # pages are shown, and selections are drawn, at this resolution
 IDENTITY = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
 WATERMARK_NAME = re.compile(r"water\s*mark|水印", re.I)
@@ -42,7 +44,7 @@ def _pikepdf():
     try:
         import pikepdf
     except ImportError as exc:  # pragma: no cover - dependency hint
-        raise RuntimeError("未安装 pikepdf，请运行 pip install pikepdf pymupdf") from exc
+        raise RuntimeError(tr("未安装 pikepdf，请运行 pip install pikepdf pymupdf")) from exc
     return pikepdf
 
 
@@ -50,7 +52,7 @@ def _pymupdf():
     try:
         import pymupdf
     except ImportError as exc:  # pragma: no cover - dependency hint
-        raise RuntimeError("未安装 PyMuPDF，请运行 pip install pikepdf pymupdf") from exc
+        raise RuntimeError(tr("未安装 PyMuPDF，请运行 pip install pikepdf pymupdf")) from exc
     return pymupdf
 
 
@@ -59,7 +61,7 @@ def unavailable_reason() -> Optional[str]:
         import pikepdf  # noqa: F401
         import pymupdf  # noqa: F401
     except ImportError:
-        return "未安装 pikepdf / PyMuPDF，请运行 pip install -r requirements.txt"
+        return tr("未安装 pikepdf / PyMuPDF，请运行 pip install -r requirements.txt")
     return None
 
 
@@ -289,7 +291,7 @@ class PdfDocument:
         try:
             self.pdf = self.p.open(str(self.path))
         except self.p.PasswordError as exc:
-            raise RuntimeError("这个 PDF 有打开密码，请先解除密码再上传。") from exc
+            raise RuntimeError(tr("这个 PDF 有打开密码，请先解除密码再上传。")) from exc
         self.doc = self.fz.open(str(self.path))
         self._xobject_keys: Dict[Tuple[int, int], str] = {}
         self._segments: Dict[int, List[Segment]] = {}
@@ -360,32 +362,33 @@ class PdfDocument:
     def _describe(self, cand: Candidate) -> None:
         page = cand.pages[0]
         removed = self.removed_text(page, {cand.key})
-        quoted = f"「{removed[:40]}{'…' if len(removed) > 40 else ''}」" if removed else ""
+        quoted = tr("「{text}」", text=removed[:40] + ("…" if len(removed) > 40 else "")) if removed else ""
         names = {
             "text": "文字", "image": "图片", "form": "图形对象", "marked": "标记为水印的内容", "annot": "批注",
         }
         if cand.key == "annot:watermark":
-            label = "水印批注"
+            label = tr("水印批注")
         elif cand.key == "annot:stamp":
-            label = "图章批注"
+            label = tr("图章批注")
         elif cand.key.startswith("mark:layer:"):
-            label = f"水印图层 {cand.key[len('mark:layer:'):].lstrip('/')}"
+            label = tr("水印图层 {name}", name=cand.key[len("mark:layer:"):].lstrip("/"))
         else:
-            label = names.get(cand.kind, "对象")
-        cand.label = f"{label} {quoted}".strip() if cand.kind != "text" or quoted else "不可见文字"
+            label = tr(names.get(cand.kind, "对象"))
+            label = label[:1].upper() + label[1:]
+        cand.label = f"{label} {quoted}".strip() if cand.kind != "text" or quoted else tr("不可见文字")
         tags = []
         if len(cand.pages) == self.page_count and self.page_count > 1:
-            tags.append("每页都有")
+            tags.append(tr("每页都有"))
         else:
             tags.append(_page_span(cand.pages))
         if cand.count > len(cand.pages):
-            tags.append(f"共 {cand.count} 处")
+            tags.append(tr("共 {count} 处", count=cand.count))
         if cand.slanted:
-            tags.append("斜放")
+            tags.append(tr("斜放"))
         if cand.translucent:
-            tags.append("半透明")
+            tags.append(tr("半透明"))
         if cand.key.startswith("mark:") or cand.key == "annot:watermark":
-            tags.append("文件标注为水印")
+            tags.append(tr("文件标注为水印"))
         cand.detail = " · ".join(tags)
 
     # -- editing ------------------------------------------------------------------------
@@ -526,10 +529,10 @@ class PdfDocument:
 
 def _page_span(pages: List[int]) -> str:
     if len(pages) == 1:
-        return f"第 {pages[0] + 1} 页"
+        return tr("第 {page} 页", page=pages[0] + 1)
     if pages == list(range(pages[0], pages[-1] + 1)):
-        return f"第 {pages[0] + 1}–{pages[-1] + 1} 页"
-    return f"{len(pages)} 页"
+        return tr("第 {first}–{last} 页", first=pages[0] + 1, last=pages[-1] + 1)
+    return tr("{count} 页", count=len(pages))
 
 
 # -- output -----------------------------------------------------------------------------
@@ -564,11 +567,11 @@ def write_clean_pdf(
             total = document.page_count
             for index, page in enumerate(work.pages):
                 if cancelled and cancelled():
-                    raise RuntimeError("任务已取消。")
+                    raise RuntimeError(tr("任务已取消。"))
                 if keys:
                     document._apply(work, page, index, keys)
                 if progress:
-                    progress("删除水印对象", (index + 1) / total)
+                    progress(tr("删除水印对象"), (index + 1) / total)
             if keys:
                 work.remove_unreferenced_resources()
             buf = io.BytesIO()
@@ -582,7 +585,7 @@ def write_clean_pdf(
             done: Set[int] = set()
             for n, index in enumerate(pages, 1):
                 if cancelled and cancelled():
-                    raise RuntimeError("任务已取消。")
+                    raise RuntimeError(tr("任务已取消。"))
                 page = doc[index]
                 view = (int(round(page.rect.height * VIEW_DPI / 72)), int(round(page.rect.width * VIEW_DPI / 72)))
                 mask = mask_for(index, view) if mask_for else None
@@ -595,7 +598,7 @@ def write_clean_pdf(
                         big = cv2.resize(mask, (image.shape[1], image.shape[0]), interpolation=cv2.INTER_NEAREST)
                         _replace_with_image(doc, page, clean(image, big))
                 if progress:
-                    progress("修补页面图像", n / len(pages))
+                    progress(tr("修补页面图像"), n / len(pages))
             doc.save(str(output), garbage=3, deflate=True)
         finally:
             doc.close()
@@ -642,7 +645,7 @@ def _swap_image(doc, xref: int, image: np.ndarray, gray: bool) -> None:
         ok, buf = cv2.imencode(".jpg", cv2.cvtColor(pixels, cv2.COLOR_RGB2BGR) if not gray else pixels,
                                [cv2.IMWRITE_JPEG_QUALITY, 90])
         if not ok:
-            raise RuntimeError("无法编码修补后的图片。")
+            raise RuntimeError(tr("无法编码修补后的图片。"))
         doc.update_stream(xref, buf.tobytes(), compress=False)
         doc.xref_set_key(xref, "Filter", "/DCTDecode")
     else:
@@ -659,7 +662,7 @@ def _replace_with_image(doc, page, image: np.ndarray) -> None:
         image = np.ascontiguousarray(np.rot90(image, k=rotation // 90))  # back to unrotated orientation
     ok, buf = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 90])
     if not ok:
-        raise RuntimeError("无法编码页面图像。")
+        raise RuntimeError(tr("无法编码页面图像。"))
     xref = doc.get_new_xref()
     doc.update_object(xref, "<<>>")
     doc.update_stream(xref, b" ")
