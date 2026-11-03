@@ -8,18 +8,21 @@ ffmpeg then copies the source's audio tracks, subtitles, chapters and metadata i
 - Rotated video (phone portrait) is turned upright, like a player shows it.
 - Sources above 8 bits per channel (10-bit, HDR) are read as 16-bit frames and written as
   10-bit HEVC with the source's colour tags; only watermark pixels pass through 8 bits.
+- The encoder is the first one that works on this machine: x264 / x265 where the FFmpeg
+  build has them (GPL), else the graphics card's (NVIDIA, Intel, AMD) or Windows' own.
 """
 
 from __future__ import annotations
 
 import logging
+import os
 import shutil
 import subprocess
 import threading
 from dataclasses import dataclass, field
 from fractions import Fraction
 from pathlib import Path
-from typing import Dict, Iterator, List, Optional, Tuple
+from typing import Callable, Dict, Iterator, List, Optional, Tuple
 
 import numpy as np
 from av.video.reformatter import Interpolation
@@ -30,6 +33,7 @@ LOGGER = logging.getLogger(__name__)
 
 # AVColorSpace values (libavutil/pixfmt.h) → swscale coefficient names.
 _MATRIX = {1: "ITU709", 4: "FCC", 5: "ITU601", 6: "ITU601", 7: "SMPTE240M", 9: "BT2020", 10: "BT2020"}
+_MATRIX_TAG = {"ITU709": 1, "FCC": 4, "ITU601": 6, "SMPTE240M": 7, "BT2020": 9}
 _RANGE_MPEG, _RANGE_JPEG = 1, 2
 
 
@@ -42,6 +46,90 @@ _ENCODE_SCALER = Interpolation.AREA | Interpolation.ACCURATE_RND
 
 def _output_format(info: "VideoInfo") -> str:
     return "yuv420p10le" if info.deep else "yuv420p"
+
+
+@dataclass(frozen=True)
+class _Encoder:
+    name: str
+    pix_fmt: str                                     # frames are repacked to this layout (lossless)
+    options: Callable[[int, str], Dict[str, str]]    # (x264-style CRF, x264 preset) -> encoder options
+
+    @property
+    def deep(self) -> bool:
+        return self.pix_fmt in ("yuv420p10le", "p010le")
+
+    @property
+    def hevc(self) -> bool:
+        return self.name in ("libx265", "hevc_nvenc", "hevc_qsv", "hevc_amf")
+
+
+_NVENC = {"rc": "vbr", "b": "0", "maxrate": "400M", "preset": "p6", "tune": "hq", "spatial_aq": "1"}
+
+
+def _amf(crf: int, **extra: str) -> Dict[str, str]:
+    return {"rc": "cqp", "qp_i": str(max(0, crf - 1)), "qp_p": str(crf + 1), "quality": "quality", **extra}
+
+
+# Best first, by output depth. Each encoder's quality setting is matched to x264 / x265 at
+# the same CRF (equal or higher PSNR on 1080p footage). libx264 / libx265 are GPL and only
+# exist in GPL builds of FFmpeg; without them the graphics card's encoder or Windows' own
+# H.264 encoder (Media Foundation) takes over. Intel QSV settings are untested estimates.
+_ENCODERS: Dict[bool, Tuple[_Encoder, ...]] = {
+    False: (
+        _Encoder("libx264", "yuv420p", lambda crf, preset: {"crf": str(crf), "preset": preset}),
+        _Encoder("h264_nvenc", "yuv420p", lambda crf, _: {**_NVENC, "cq": str(max(1, round(crf * 1.25 - 1)))}),
+        _Encoder("h264_qsv", "nv12", lambda crf, _: {"global_quality": str(max(1, crf)), "preset": "slower"}),
+        _Encoder("h264_amf", "nv12", lambda crf, _: _amf(crf, qp_b=str(crf + 3))),
+        _Encoder("h264_mf", "nv12", lambda crf, _: {"rate_control": "quality",
+                                                     "quality": str(min(100, max(1, round(154 - 3.6 * crf))))}),
+    ),
+    True: (
+        _Encoder("libx265", "yuv420p10le",
+                 lambda crf, preset: {"crf": str(crf), "preset": preset, "x265-params": "log-level=error"}),
+        _Encoder("hevc_nvenc", "p010le", lambda crf, _: {**_NVENC, "cq": str(crf + 2), "profile": "main10"}),
+        _Encoder("hevc_qsv", "p010le",
+                 lambda crf, _: {"global_quality": str(max(1, crf)), "preset": "slower", "profile": "main10"}),
+        _Encoder("hevc_amf", "p010le", lambda crf, _: _amf(crf, profile="main10")),
+    ),
+}
+_OPENS: Dict[Tuple[str, int, int], bool] = {}   # encoders that opened at a size (failures are retried)
+
+
+def _opens(encoder: _Encoder, options: Dict[str, str], width: int, height: int, rate: Fraction) -> bool:
+    import av
+
+    key = (encoder.name, width, height)
+    if key in _OPENS:
+        return True
+    try:
+        cc = av.CodecContext.create(encoder.name, "w")
+        cc.width, cc.height, cc.pix_fmt = width, height, encoder.pix_fmt
+        cc.time_base, cc.framerate = 1 / rate, rate
+        cc.options = options
+        cc.open()
+    except Exception as exc:  # not in this FFmpeg build, no such graphics card, size not supported...
+        LOGGER.info("视频编码器 %s 不可用：%s", encoder.name, exc)
+        return False
+    _OPENS[key] = True
+    return True
+
+
+def _choose_encoder(info: "VideoInfo", rate: Fraction, crf: int, preset: str) -> Tuple[_Encoder, Dict[str, str]]:
+    """The first encoder that opens for this video. A 10-bit source falls back to 8-bit H.264
+    when no 10-bit encoder works. WMC_ENCODERS (comma-separated names) narrows and orders
+    the choice, e.g. to test a build without x264."""
+    wanted = [n.strip() for n in os.environ.get("WMC_ENCODERS", "").split(",") if n.strip()]
+    for deep in ((True, False) if info.deep else (False,)):
+        candidates = _ENCODERS[deep]
+        if wanted:
+            candidates = sorted((e for e in candidates if e.name in wanted), key=lambda e: wanted.index(e.name))
+        for encoder in candidates:
+            options = encoder.options(crf, preset)
+            if _opens(encoder, options, info.width, info.height, rate):
+                if info.deep and not deep:
+                    LOGGER.warning("没有可用的 10-bit 编码器，改为输出 8-bit H.264。")
+                return encoder, options
+    raise RuntimeError(tr("找不到可用的视频编码器。"))
 
 
 @dataclass
@@ -288,24 +376,38 @@ class VideoWriter:
         self.frames_written = 0
         self._last_pts: Optional[int] = None
         self._step = max(1, int(round(1 / (info.fps or 25) / info.time_base)))
-        self._pix_fmt = _output_format(info)
+
+        rate = Fraction(info.fps or 25).limit_denominator(1001000)
+        encoder, options = _choose_encoder(info, rate, crf, preset)
+        self.encoder = encoder.name
+        self._hevc = encoder.hevc
+        self._enc_fmt = encoder.pix_fmt
+        # frames are built in planar 4:2:0 at the encoder's depth, then repacked for it
+        self._pix_fmt = "yuv420p10le" if encoder.deep else "yuv420p"
+        self._pass_through = self._pix_fmt == _output_format(info)
+        LOGGER.info("视频编码器：%s %s", encoder.name, options)
 
         self._container = av.open(str(self.temp_video), "w")
-        rate = Fraction(info.fps or 25).limit_denominator(1001000)
-        stream = self._container.add_stream("libx265" if self.deep else "libx264", rate=rate)
+        stream = self._container.add_stream(encoder.name, rate=rate)
         stream.width, stream.height = info.width, info.height
-        stream.pix_fmt = self._pix_fmt
+        stream.pix_fmt = encoder.pix_fmt
         stream.time_base = info.time_base
         stream.codec_context.time_base = info.time_base
-        options = {"crf": str(crf), "preset": preset}
-        if self.deep:
-            options["x265-params"] = "log-level=error"
+        stream.codec_context.framerate = rate
         stream.options = options
         cc = stream.codec_context
+        # An untagged source is tagged with the matrix it was decoded with. Encoders differ in
+        # what they write (AMD tags BT.709 on its own, Windows' encoder writes nothing), so
+        # the tags are also set on the bitstream when the streams are merged.
+        self._tags = {"video_full_range_flag": int(info.source_range == _RANGE_JPEG),
+                      "matrix_coefficients": info.colors.get("colorspace", 2) if info.colors.get("colorspace", 2) != 2
+                      else _MATRIX_TAG.get(info.matrix, 2),
+                      "colour_primaries": info.colors.get("color_primaries", 2),
+                      "transfer_characteristics": info.colors.get("color_trc", 2)}
         cc.color_range = info.source_range   # same range as the source, so its planes can pass through
-        cc.colorspace = info.colors.get("colorspace", 2)
-        cc.color_primaries = info.colors.get("color_primaries", 2)
-        cc.color_trc = info.colors.get("color_trc", 2)
+        cc.colorspace = self._tags["matrix_coefficients"]
+        cc.color_primaries = self._tags["colour_primaries"]
+        cc.color_trc = self._tags["transfer_characteristics"]
         self._stream = stream
 
     def _convert(self, image: np.ndarray):
@@ -345,10 +447,13 @@ class VideoWriter:
         if pts is None or (self._last_pts is not None and pts <= self._last_pts):
             pts = 0 if self._last_pts is None else self._last_pts + self._step
         self._last_pts = pts
-        if original is not None and original.planes is not None and original.image.shape == frame.shape:
+        if (self._pass_through and original is not None and original.planes is not None
+                and original.image.shape == frame.shape):
             out = self._merge(frame, original)
         else:
             out = self._convert(frame)
+        if out.format.name != self._enc_fmt:
+            out = out.reformat(format=self._enc_fmt)   # same samples, different layout
         out.pts = pts
         out.time_base = self.info.time_base
         try:
@@ -381,7 +486,9 @@ class VideoWriter:
         base = [ensure_ffmpeg(), "-y", "-loglevel", "error", "-i", str(self.temp_video), "-i", str(self.source),
                 "-map", "0:v:0", "-map", "1:a?", "-map", "1:s?", "-map_metadata", "1", "-map_chapters", "1",
                 "-c:v", "copy"]
-        if self.deep:
+        tags = ":".join(f"{k}={v}" for k, v in self._tags.items() if v != 2 or k == "video_full_range_flag")
+        base += ["-bsf:v", f"{'hevc' if self._hevc else 'h264'}_metadata={tags}"]
+        if self._hevc:
             base += ["-tag:v", "hvc1"]
         attempts = (
             ["-c:a", "copy", "-c:s", "mov_text"],

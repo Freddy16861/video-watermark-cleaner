@@ -96,7 +96,7 @@ python -m venv .venv
 - RTX 50 系（Blackwell）必须用 cu128 或更新的 PyTorch；老显卡可换成 `cu126` 等索引。
 - `setup_models.py` 会下载约 3.9 GB：ProPainter 代码与权重（`third_party/`、`models/propainter`）、MiniMax-Remover（`models/minimax-remover`）、SAM 2.1 Large（`models/sam2.1-hiera-large`）、LaMa（`models/lama`，约 200 MB，带 MD5 校验）、Florence-2 Large（`models/florence-2-large`，约 1.5 GB，用于自动识别图片里的水印），都固定版本、不进 git。可只下载一部分：`setup_models.py lama florence sam2`。
 - PDF / Word 用到的 pikepdf、pypdfium2（PDF 渲染，均可商用）、lxml、pywin32 已在 `requirements.txt` 里；Word 页面预览和 .doc 转换需要本机装有 Microsoft Word。已装过旧版本的，补一句 `pip install -r requirements.txt` 和 `setup_models.py lama florence` 即可（旧版用的 PyMuPDF 已不再需要，可 `pip uninstall pymupdf`）。
-- 视频读写用 PyAV（`av`，自带 H.264 / HEVC 编码器）；ffmpeg 仍用于把音轨、字幕、元数据合并回成品。从 1.3 升级的，再运行一次 `pip install -r requirements.txt`。
+- 视频读写用 PyAV（`av`）。编码器自动选第一个可用的：x264 / x265（FFmpeg 带了才有，GPL）→ NVIDIA NVENC → Intel QSV → AMD AMF → Windows 自带 H.264（Media Foundation）；画质档位按 x264 的 CRF 对齐到各编码器。可用环境变量 `WMC_ENCODERS=h264_nvenc,hevc_nvenc` 指定或排序（比如模拟不带 x264 的商用版）。没有 10-bit 编码器时，10-bit 源会输出 8-bit H.264；ffmpeg 仍用于把音轨、字幕、元数据合并回成品。从 1.3 升级的，再运行一次 `pip install -r requirements.txt`。
 - 缺少某个模型时，网页上对应的选项会变灰并提示原因，其他功能照常可用。
 
 ## 命令行

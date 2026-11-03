@@ -125,6 +125,7 @@ EN = {
     "无法打开视频：{path}": "Couldn't open the video: {path}",
     "读取第 {index} 帧失败。": "Couldn't read frame {index}.",
     "视频编码失败：{error}": "Video encoding failed: {error}",
+    "找不到可用的视频编码器。": "No working video encoder was found.",
     "无法把原音轨合并回成品视频。": "Couldn't merge the original audio back into the output video.",
     # SAM / Florence
     "缺少 SAM 2.1 权重，请运行 scripts/setup_models.py sam2": "SAM 2.1 weights are missing. Run scripts/setup_models.py sam2",

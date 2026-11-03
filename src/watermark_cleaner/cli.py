@@ -65,7 +65,7 @@ def build_parser() -> argparse.ArgumentParser:
                              f"{DEFAULT_IMAGE_ENGINE} for images and PDF pages.")
     engine.add_argument("--dilate", type=int, default=3, help="Grow the mask by N pixels to cover halos. Default=3.")
     engine.add_argument("--feather", type=int, default=3, help="Blend width at the mask edge in pixels. Default=3.")
-    engine.add_argument("--crf", type=int, default=16, help="x264 quality (lower = better). Default=16.")
+    engine.add_argument("--crf", type=int, default=16, help="Quality on the x264 CRF scale (lower = better), mapped to whichever encoder is used. Default=16.")
     engine.add_argument("--minimax-steps", type=int, default=6, help="MiniMax-Remover sampling steps. Default=6.")
     engine.add_argument("--inpaint-method", choices=["telea", "ns"], default="telea",
                         help="OpenCV engine algorithm. Default=telea.")
