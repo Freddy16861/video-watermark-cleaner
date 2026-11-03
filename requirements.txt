@@ -21,7 +21,7 @@ aiofiles==25.1.0
 # Video decode/encode with per-frame timestamps (bundles libx264 / libx265).
 av==19.0.2
 # Documents: PDF parsing/rendering, Word XML; pywin32 drives Microsoft Word for .doc and page previews.
-pymupdf==2.0
+pypdfium2==5.14.0
 pikepdf==10.17.0
 lxml==6.1.3
 pywin32==312; sys_platform == "win32"

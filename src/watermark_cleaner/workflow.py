@@ -188,13 +188,9 @@ def docx_pages_pdf(session: SessionData, ids: Optional[List[str]] = None,
 
 
 def render_pdf_file(path: Path, index: int, dpi: float) -> np.ndarray:
-    import pymupdf
+    from .documents.pdf_doc import render_file
 
-    with pymupdf.open(str(path)) as doc:
-        index = min(max(0, index), len(doc) - 1)
-        pix = doc[index].get_pixmap(dpi=dpi, alpha=False)
-        rgb = np.frombuffer(pix.samples, np.uint8).reshape(pix.height, pix.width, pix.n)[..., :3]
-        return cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+    return render_file(path, index, dpi)
 
 
 def load_still(session: SessionData, index: int = 0, keys: Tuple[str, ...] = ()) -> np.ndarray:
@@ -334,7 +330,10 @@ def find_on_pdf(session: SessionData) -> List[Tuple[dict, np.ndarray]]:
                     if pl.xref in seen or share < 0.02 or min(pl.width, pl.height) < 96:
                         continue
                     seen.add(pl.xref)
-                    image, _alpha, _gray = doc.image(pl.xref)
+                    try:
+                        image, _alpha, _gray = doc.image(pl.xref)
+                    except RuntimeError:  # an encoding the image decoder can't read
+                        continue
                     pictures.append((index, pl, view, image))
                     if len(pictures) >= AUTO_PAGE_LIMIT:
                         break

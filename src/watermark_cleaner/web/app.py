@@ -38,7 +38,7 @@ from ..session import SessionManager
 from ..tracking import Prompt, SamTracker, sharpen_candidates
 from ..tracking import unavailable_reason as sam_unavailable_reason
 from ..documents.docx_doc import DocxDocument, word_convert_to_docx, word_unavailable_reason
-from ..documents.pdf_doc import PdfDocument, VIEW_DPI, write_clean_pdf
+from ..documents.pdf_doc import PdfDocument, VIEW_DPI, page_sizes, write_clean_pdf
 from ..documents.pdf_doc import unavailable_reason as pdf_unavailable_reason
 from ..video_io import probe
 from ..still_detect import FlorenceDetector
@@ -377,10 +377,7 @@ async def _detect_stills(session, media: str, added: List[Dict[str, Any]]) -> Di
 
 
 def _pdf_page_sizes(path: Path) -> List[List[int]]:
-    import pymupdf
-
-    with pymupdf.open(str(path)) as doc:
-        return [[int(round(p.rect.width * VIEW_DPI / 72)), int(round(p.rect.height * VIEW_DPI / 72))] for p in doc]
+    return page_sizes(path, VIEW_DPI)
 
 
 @app.get("/api/sessions/{session_id}")

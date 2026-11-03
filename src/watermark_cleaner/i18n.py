@@ -148,10 +148,11 @@ EN = {
     "插图 {name} 里的{label}": "{label} in picture {name}",
     "修补后放回文档": "repaired and put back into the document",
     # PDF
-    "未安装 pikepdf，请运行 pip install pikepdf pymupdf": "pikepdf isn't installed. Run pip install pikepdf pymupdf",
-    "未安装 PyMuPDF，请运行 pip install pikepdf pymupdf": "PyMuPDF isn't installed. Run pip install pikepdf pymupdf",
-    "未安装 pikepdf / PyMuPDF，请运行 pip install -r requirements.txt":
-        "pikepdf / PyMuPDF aren't installed. Run pip install -r requirements.txt",
+    "未安装 pikepdf，请运行 pip install pikepdf pypdfium2": "pikepdf isn't installed. Run pip install pikepdf pypdfium2",
+    "未安装 pypdfium2，请运行 pip install pikepdf pypdfium2": "pypdfium2 isn't installed. Run pip install pikepdf pypdfium2",
+    "未安装 pikepdf / pypdfium2，请运行 pip install -r requirements.txt":
+        "pikepdf / pypdfium2 aren't installed. Run pip install -r requirements.txt",
+    "无法读取 PDF 里的图片：{error}": "Can't read a picture in the PDF: {error}",
     "这个 PDF 有打开密码，请先解除密码再上传。": "This PDF is password-protected. Remove the password and upload it again.",
     "文字": "Text", "图形对象": "Graphic object", "标记为水印的内容": "Content marked as watermark",
     "批注": "Annotation", "水印批注": "Watermark annotation", "图章批注": "Stamp annotation",

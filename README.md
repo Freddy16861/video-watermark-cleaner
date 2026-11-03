@@ -95,7 +95,7 @@ python -m venv .venv
 
 - RTX 50 系（Blackwell）必须用 cu128 或更新的 PyTorch；老显卡可换成 `cu126` 等索引。
 - `setup_models.py` 会下载约 3.9 GB：ProPainter 代码与权重（`third_party/`、`models/propainter`）、MiniMax-Remover（`models/minimax-remover`）、SAM 2.1 Large（`models/sam2.1-hiera-large`）、LaMa（`models/lama`，约 200 MB，带 MD5 校验）、Florence-2 Large（`models/florence-2-large`，约 1.5 GB，用于自动识别图片里的水印），都固定版本、不进 git。可只下载一部分：`setup_models.py lama florence sam2`。
-- PDF / Word 用到的 PyMuPDF、pikepdf、lxml、pywin32 已在 `requirements.txt` 里；Word 页面预览和 .doc 转换需要本机装有 Microsoft Word。已装过旧版本的，补一句 `pip install -r requirements.txt` 和 `setup_models.py lama florence` 即可。
+- PDF / Word 用到的 pikepdf、pypdfium2（PDF 渲染，均可商用）、lxml、pywin32 已在 `requirements.txt` 里；Word 页面预览和 .doc 转换需要本机装有 Microsoft Word。已装过旧版本的，补一句 `pip install -r requirements.txt` 和 `setup_models.py lama florence` 即可（旧版用的 PyMuPDF 已不再需要，可 `pip uninstall pymupdf`）。
 - 视频读写用 PyAV（`av`，自带 H.264 / HEVC 编码器）；ffmpeg 仍用于把音轨、字幕、元数据合并回成品。从 1.3 升级的，再运行一次 `pip install -r requirements.txt`。
 - 缺少某个模型时，网页上对应的选项会变灰并提示原因，其他功能照常可用。
 
@@ -170,7 +170,7 @@ python -m venv .venv
 | `pipeline.py` | 按水印分区裁剪、时间窗口重叠渐变、羽化合成、编码输出 |
 | `engines/` | ProPainter、MiniMax-Remover、LaMa、文档净化、OpenCV 五个引擎（统一接口；LaMa、文档净化只用于图片和文档页面） |
 | `still_detect.py` | 图片类水印自动识别：Florence-2 候选 + 文字识别确认 / 跨页逐像素对比、平铺网格补全、SAM 2.1 抠轮廓 |
-| `documents/pdf_doc.py` | PDF 内容流分析（pikepdf）、水印对象删除、插图 / 扫描页就地替换（PyMuPDF） |
+| `documents/pdf_doc.py` | PDF 内容流分析（pikepdf）、水印对象删除、插图 / 扫描页就地替换（pikepdf），页面渲染（PDFium） |
 | `documents/docx_doc.py` | Word 页眉水印识别与删除、插图替换（lxml），Word COM 导出预览 / 转换 .doc |
 | `image_io.py` | 图片读写（中文路径、透明通道） |
 | `video_detect.py` | 视频水印自动识别：抽帧 Florence-2 识别、按位置归组、逐帧算出现时间段、串出移动水印 |

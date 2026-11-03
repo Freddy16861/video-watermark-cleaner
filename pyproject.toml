@@ -18,7 +18,7 @@ dependencies = [
     "uvicorn[standard]>=0.30",
     "python-multipart>=0.0.9",
     "aiofiles>=23.2",
-    "pymupdf>=1.24",
+    "pypdfium2>=4.30",
     "pikepdf>=9",
     "lxml>=5",
     "pywin32>=306; sys_platform == 'win32'",
