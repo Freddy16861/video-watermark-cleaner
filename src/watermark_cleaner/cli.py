@@ -90,9 +90,44 @@ def _engine_options(args, name: str) -> dict:
     return {}
 
 
+def _track_from_ai(args) -> MaskTrack | None:
+    """Watermarks found by AI on frames across the video (None when it finds none)."""
+    import numpy as np
+
+    from .masking import combine_tracks
+    from .tracking import Prompt, SamTracker
+    from .video_detect import find_in_video
+
+    findings = find_in_video(args.input)
+    chosen = [f for f in findings if f.confirmed][: max(1, args.auto_count)] or findings[:1]
+    if not chosen:
+        return None
+    info = probe(args.input)
+    static = np.zeros((info.height, info.width), np.uint8)
+    timed, tracks = [], []
+    for f in chosen:
+        logging.info("自动检测到水印：%s 位置 %s，出现在 %s", f.kind, [int(v) for v in f.box],
+                     "整段视频" if f.frames is None else f.frames)
+        if f.moving:
+            tracks.append(SamTracker.shared().track(args.input, Prompt(frame_index=f.frame_index, box=f.box)))
+        elif f.frames:
+            timed.append((f.mask, f.frames))
+        else:
+            static = np.maximum(static, f.mask)
+    if not timed and not tracks:
+        return MaskTrack.from_static(static)
+    return combine_tracks(static, timed, tracks, info.frame_count)
+
+
 def _track_from_auto(args) -> MaskTrack:
     from .detector import detect_static_watermark
+    from .still_detect import unavailable_reason as ai_unavailable
     from .tracking import sharpen_candidates, unavailable_reason
+
+    if ai_unavailable() is None:
+        track = _track_from_ai(args)
+        if track is not None:
+            return track
 
     result = detect_static_watermark(args.input)
     if unavailable_reason() is None:

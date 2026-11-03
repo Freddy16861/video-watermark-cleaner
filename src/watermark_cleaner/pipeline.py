@@ -186,7 +186,22 @@ class _Piece:
 
 def _composite(frame: np.ndarray, pieces: List[_Piece], mask: np.ndarray, dilate_px: int, feather_px: int) -> None:
     """Average the pieces covering each pixel and blend them into `frame` (in place)
-    through the dilated, feathered mask."""
+    through the dilated, feathered mask. Pieces that do not overlap are blended one group
+    at a time, so two watermarks far apart do not make the whole frame the working area."""
+    groups: List[List[_Piece]] = []
+    for p in pieces:
+        touching = [g for g in groups if any(_overlaps(p.region, q.region) for q in g)]
+        merged = [p] + [q for g in touching for q in g]
+        groups = [g for g in groups if g not in touching] + [merged]
+    for group in groups:
+        _composite_group(frame, group, mask, dilate_px, feather_px)
+
+
+def _overlaps(a: Region, b: Region) -> bool:
+    return a.x < b.x + b.w and b.x < a.x + a.w and a.y < b.y + b.h and b.y < a.y + a.h
+
+
+def _composite_group(frame: np.ndarray, pieces: List[_Piece], mask: np.ndarray, dilate_px: int, feather_px: int) -> None:
     x0, y0 = min(p.region.x for p in pieces), min(p.region.y for p in pieces)
     x1 = max(p.region.x + p.region.w for p in pieces)
     y1 = max(p.region.y + p.region.h for p in pieces)

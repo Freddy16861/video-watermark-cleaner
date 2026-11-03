@@ -353,6 +353,12 @@ async function runDetection() {
       }
       return;
     }
+    // AI findings say themselves whether they are confirmed.
+    if (state.objects.some((o) => o.preselect != null)) {
+      for (const o of state.objects) if (o.preselect) state.selected.add(o.id);
+      if (!state.selected.size) toast(t("toast.unconfirmed"));
+      return;
+    }
     // Preselect only confident, watermark-sized candidates: refined by SAM, under ~2.5% of the frame.
     const info = state.session.info;
     const frameArea = info.width * info.height;

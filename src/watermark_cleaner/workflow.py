@@ -14,7 +14,7 @@ import numpy as np
 from .engines import Engine, create_engine
 from .i18n import tr
 from .image_io import IMAGE_SUFFIXES, read_image
-from .masking import MaskTrack
+from .masking import MaskTrack, combine_tracks
 from .session import SessionData
 from .tracking import Prompt, SamTracker
 from .video_io import probe, read_frame
@@ -91,7 +91,8 @@ def object_prompt(obj: dict) -> Prompt:
 def build_track(session: SessionData, object_ids: List[str],
                 progress: Optional[Callable[[str, float], None]] = None,
                 cancelled: Optional[Callable[[], bool]] = None) -> MaskTrack:
-    """Combine the selected objects into one MaskTrack (tracking moving ones with SAM)."""
+    """Combine the selected objects into one MaskTrack (tracking moving ones with SAM,
+    and masking timed ones only on the frames they are shown on)."""
     objects = {o["id"]: o for o in session.objects()}
     chosen = [objects[i] for i in object_ids if i in objects]
     if not chosen:
@@ -100,12 +101,15 @@ def build_track(session: SessionData, object_ids: List[str],
 
     static = np.zeros((info.height, info.width), np.uint8)
     moving: List[dict] = []
+    timed: List[Tuple[np.ndarray, List[List[int]]]] = []
     for obj in chosen:
         if obj.get("track") and obj.get("prompt"):
             moving.append(obj)
+        elif obj.get("frames"):
+            timed.append((session.load_mask(obj["id"]), obj["frames"]))
         else:
             static = np.maximum(static, session.load_mask(obj["id"]))
-    if not moving:
+    if not moving and not timed:
         return MaskTrack.from_static(static)
 
     tracks: List[MaskTrack] = []
@@ -117,14 +121,14 @@ def build_track(session: SessionData, object_ids: List[str],
             progress=lambda done, total, label=label: progress and progress(label, done / max(total, 1)),
             cancelled=cancelled,
         ))
-    combined = MaskTrack(height=info.height, width=info.width)
-    length = max(len(t) for t in tracks)
-    for i in range(length):
-        mask = static.copy()
-        for t in tracks:
-            mask = np.maximum(mask, t.get(i))
-        combined.append(mask)
-    return combined
+    return combine_tracks(static, timed, tracks, info.frame_count)
+
+
+def shown_at(obj: dict, index: int) -> bool:
+    """Whether a video object's watermark is on frame `index` (objects found on part of
+    the video carry the frame ranges they are shown in)."""
+    ranges = obj.get("frames")
+    return not ranges or any(a <= index < b for a, b in ranges)
 
 
 # -- stills and documents ---------------------------------------------------------------
@@ -272,6 +276,40 @@ def find_on_image(session: SessionData) -> List[Tuple[dict, np.ndarray]]:
     for n, f in enumerate(find_in_image(image), 1):
         found.append(_entry(f"{f.label} {n}", f, f.mask))
     return found
+
+
+def _clock(frame: int, fps: float) -> str:
+    seconds = frame / fps
+    return f"{int(seconds // 60)}:{seconds % 60:04.1f}"
+
+
+def find_on_video(session: SessionData, cancelled: Optional[Callable[[], bool]] = None) -> List[Tuple[dict, np.ndarray]]:
+    """Watermarks on a video, found by AI on sampled frames (see video_detect): static ones
+    with the frame ranges they are shown in, moving ones as objects to track."""
+    from .video_detect import find_in_video
+
+    info = probe(session.video_path)
+    fps = info.fps or 25.0
+    found = []
+    for n, f in enumerate(find_in_video(session.video_path, cancelled=cancelled), 1):
+        label = tr("移动水印") if f.moving else _finding_label(f)
+        entry, mask = _entry(f"{label} {n}", f, f.mask)
+        if f.moving:
+            entry["detail"] += " · " + tr("会跟踪画面移动")
+            entry.update(track=True, prompt={"frame_index": f.frame_index, "points": [],
+                                             "box": [float(v) for v in f.box]})
+        elif f.frames:
+            shown = ", ".join(f"{_clock(a, fps)}–{_clock(b, fps)}" for a, b in f.frames)
+            entry["detail"] += " · " + tr("出现在 {ranges}", ranges=shown)
+            entry["frames"] = [[int(a), int(b)] for a, b in f.frames]
+        found.append((entry, mask))
+    return found
+
+
+def _finding_label(f) -> str:
+    from .still_detect import Finding
+
+    return Finding(f.box, f.kind, f.confirmed).label
 
 
 def find_on_pdf(session: SessionData) -> List[Tuple[dict, np.ndarray]]:

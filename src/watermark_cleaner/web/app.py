@@ -44,8 +44,8 @@ from ..video_io import probe
 from ..still_detect import FlorenceDetector
 from ..still_detect import unavailable_reason as detector_unavailable_reason
 from ..workflow import (DOCUMENTS, WORD_LEGACY_SUFFIXES, EnginePool, build_track, docx_pages_pdf, docx_replacements,
-                        find_on_docx, find_on_image, find_on_pdf, load_still, media_of, raster_pages,
-                        render_pdf_file, session_media, split_selection, still_mask)
+                        find_on_docx, find_on_image, find_on_pdf, find_on_video, load_still, media_of, raster_pages,
+                        render_pdf_file, session_media, shown_at, split_selection, still_mask)
 
 LOGGER = logging.getLogger(__name__)
 
@@ -105,7 +105,7 @@ def _tint(frame: np.ndarray, mask: np.ndarray) -> np.ndarray:
 
 def _object_payload(obj: Dict[str, Any]) -> Dict[str, Any]:
     keys = ("id", "kind", "label", "bbox", "area", "score", "track", "prompt", "refined",
-            "detail", "pages", "page", "preselect")
+            "detail", "pages", "page", "preselect", "frames")
     return {k: obj.get(k) for k in keys}
 
 
@@ -270,6 +270,18 @@ async def detect(session_id: str) -> Dict[str, Any]:
         return await _detect_stills(session, media, [])
     if media in ("pdf", "docx"):
         return await _detect_document(session, media)
+    if detector_unavailable_reason() is None:
+        found = []
+        async with SAM_LOCK:
+            try:
+                found = await _in_thread(find_on_video, session)
+            except Exception:  # the pixel-stability detector below still works
+                LOGGER.exception("AI 识别视频水印失败")
+        if found:
+            for obj in [o for o in session.objects() if o.get("kind") == "auto"]:
+                session.remove_object(obj["id"])
+            added = [_object_payload(session.add_object(entry, mask)) for entry, mask in found]
+            return {"objects": added, "sam_used": True, "info": session.load_metadata().get("info")}
     try:
         result = await _in_thread(detect_static_watermark, session.video_path)
     except Exception as exc:
@@ -393,6 +405,8 @@ async def frame_image(session_id: str, frame_index: int, width: int = Query(960)
     ids = [i for i in objects.split(",") if i]
     if ids and media != "docx":
         struct, pixel = split_selection(session, ids)
+        if media == "video":
+            pixel = [o for o in pixel if shown_at(o, index)]
         mask = await _in_thread(still_mask, session, pixel, index if media == "pdf" else 0, frame.shape[:2])
         if struct and media == "pdf":
             doc = DOCUMENTS.pdf(session)
@@ -528,7 +542,10 @@ async def _preview_docx(session, req: "PreviewRequest", index: int, struct, pixe
 
 async def _preview_video(session, req: "PreviewRequest", pixel: List[Dict[str, Any]]) -> Response:
     _check_engine(req.engine, "video")
-    # Preview a single frame: every selected mask as drawn on its own frame (no tracking).
+    # Preview a single frame: every selected mask shown on it as drawn on its own frame (no tracking).
+    pixel = [o for o in pixel if shown_at(o, req.frame_index)]
+    if not pixel:  # nothing to remove on this frame
+        return _jpeg(await _in_thread(load_still, session, max(0, req.frame_index)), 92)
     mask = np.zeros((1, 1), np.uint8)
     for obj in pixel:
         m = session.load_mask(obj["id"])
@@ -584,8 +601,7 @@ async def create_job(req: JobRequest) -> Dict[str, Any]:
         job.update("准备遮罩", 0)
         FlorenceDetector.release()  # video engines want the memory
         track = build_track(session, object_ids, progress=mask_progress, cancelled=job.cancelled)
-        if any(o.get("track") for o in session.objects() if o["id"] in object_ids):
-            SamTracker.release()
+        SamTracker.release()  # also loaded by box selection; MiniMax needs nearly all of a 12 GB card
         with ENGINE_POOL.lock(engine_name):
             engine = engine_for(job)
             job.update("去除水印", 0)

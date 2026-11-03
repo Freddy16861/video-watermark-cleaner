@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import List, Optional, Tuple
+from typing import List, Optional, Sequence, Tuple
 
 import cv2
 import numpy as np
@@ -174,3 +174,20 @@ class MaskTrack:
             offset += int(length)
             track.append(cv2.imdecode(np.frombuffer(buf, np.uint8), cv2.IMREAD_GRAYSCALE))
         return track
+
+
+def combine_tracks(static: np.ndarray, timed: Sequence[Tuple[np.ndarray, Sequence[Sequence[int]]]],
+                   tracks: Sequence[MaskTrack], length: int) -> MaskTrack:
+    """One mask per frame: `static` everywhere, each timed mask on its [start, end) frame
+    ranges, and each track's own mask."""
+    height, width = static.shape
+    combined = MaskTrack(height=height, width=width)
+    for i in range(max([len(t) for t in tracks] + [length])):
+        mask = static.copy()
+        for m, ranges in timed:
+            if any(a <= i < b for a, b in ranges):
+                mask = np.maximum(mask, m)
+        for t in tracks:
+            mask = np.maximum(mask, t.get(i))
+        combined.append(mask)
+    return combined
