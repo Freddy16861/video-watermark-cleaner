@@ -9,6 +9,7 @@ description = "Watermark removal for videos (ProPainter / MiniMax-Remover), imag
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
+    "av>=14",
     "opencv-python>=4.10",
     "numpy>=1.26",
     "pillow>=10",
@@ -38,8 +39,13 @@ ai = [
     "safetensors>=0.4",
 ]
 
+dev = ["pytest>=8"]
+
 [project.scripts]
 fremover = "watermark_cleaner.cli:main"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
 
 [tool.setuptools]
 package-dir = {"" = "src"}

@@ -12,7 +12,7 @@ import logging
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Iterable, List, Optional, Sequence, Tuple
+from typing import Callable, Iterable, Iterator, List, Optional, Sequence, Tuple
 
 import cv2
 import numpy as np
@@ -20,7 +20,7 @@ import numpy as np
 from . import paths
 from .i18n import tr
 from .masking import MaskTrack
-from .video_io import iter_frames, probe
+from .video_io import iter_frames, probe, read_frames
 
 LOGGER = logging.getLogger(__name__)
 
@@ -175,23 +175,20 @@ class SamTracker:
             if progress:
                 progress(min(done, total), total)
 
-        backward: List[np.ndarray] = []
+        track = MaskTrack(height=info.height, width=info.width)
         if start > 0:
-            # Frames before the prompt, newest first. They are needed in memory to reverse them.
-            head = [frame for _, frame in zip(range(start + 1), iter_frames(video))]
+            # Frames before the prompt, newest first; masks are kept PNG-compressed.
+            backward = MaskTrack(height=info.height, width=info.width)
 
             def collect(mask: np.ndarray) -> None:
                 backward.append(mask)
                 tick()
 
-            self._stream(reversed(head), prompt, collect, cancelled)
-            del head
-            backward = backward[1:][::-1]  # drop the prompt frame, restore time order
+            self._stream(reversed_frames(video, start), prompt, collect, cancelled)
+            for i in range(len(backward) - 1, 0, -1):  # drop the prompt frame, restore time order
+                track.append(backward.get(i))
+            del backward
             done -= 1
-
-        track = MaskTrack(height=info.height, width=info.width)
-        for mask in backward:
-            track.append(mask)
 
         def forward(mask: np.ndarray) -> None:
             track.append(mask)
@@ -199,6 +196,18 @@ class SamTracker:
 
         self._stream(iter_frames(video, start), prompt, forward, cancelled)
         return smooth_track(track)
+
+
+def reversed_frames(video: Path, start: int, chunk: int = 48) -> Iterator[np.ndarray]:
+    """Frames `start`, `start - 1`, ..., 0, read in chunks so only `chunk` frames are in memory."""
+    end = start + 1
+    while end > 0:
+        begin = max(0, end - chunk)
+        frames = read_frames(video, begin, end - begin)
+        if len(frames) != end - begin:
+            raise RuntimeError(tr("读取第 {index} 帧失败。", index=begin))
+        yield from reversed(frames)
+        end = begin
 
 
 def smooth_track(track: MaskTrack, radius: int = 2) -> MaskTrack:

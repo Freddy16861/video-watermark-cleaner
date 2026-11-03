@@ -188,6 +188,49 @@ def refine_candidate_mask(blob: np.ndarray, median_bgr: np.ndarray, edge_median:
     return refined
 
 
+def _same_line(a: tuple, b: tuple) -> bool:
+    """Boxes (x, y, w, h) that read as parts of one line of text: similar height, mostly
+    level with each other, separated by about a letter's width at most."""
+    ha, hb = a[3], b[3]
+    if max(ha, hb) > 2 * min(ha, hb):
+        return False
+    overlap = min(a[1] + ha, b[1] + hb) - max(a[1], b[1])
+    if overlap < 0.5 * min(ha, hb):
+        return False
+    gap = max(a[0], b[0]) - min(a[0] + a[2], b[0] + b[2])
+    return gap <= max(16, min(ha, hb))
+
+
+def merge_adjacent(candidates: List[RegionCandidate]) -> List[RegionCandidate]:
+    """Join candidates that are words of one watermark ("SAMPLE" + "WM") into one, so
+    picking the top candidates takes the whole watermark rather than half of it."""
+    merged = list(candidates)
+    changed = True
+    while changed:
+        changed = False
+        for i in range(len(merged)):
+            for j in range(i + 1, len(merged)):
+                a, b = merged[i], merged[j]
+                if not _same_line(a.bbox, b.bbox):
+                    continue
+                mask = np.maximum(a.mask, b.mask)
+                x, y, w, h = cv2.boundingRect((mask > 0).astype(np.uint8))
+                bx0, by0 = min(a.box[0], b.box[0]), min(a.box[1], b.box[1])
+                bx1 = max(a.box[0] + a.box[2], b.box[0] + b.box[2])
+                by1 = max(a.box[1] + a.box[3], b.box[1] + b.box[3])
+                merged[i] = RegionCandidate(
+                    id=a.id, bbox=(int(x), int(y), int(w), int(h)), area=int((mask > 0).sum()),
+                    score=max(a.score, b.score), mask=mask, refined=a.refined or b.refined,
+                    box=(bx0, by0, bx1 - bx0, by1 - by0),
+                )
+                del merged[j]
+                changed = True
+                break
+            if changed:
+                break
+    return sorted(merged, key=lambda c: (c.score, c.area), reverse=True)
+
+
 def _sample_frames(video_path: Path, max_frames: int):
     cap = cv2.VideoCapture(str(video_path))
     if not cap.isOpened():
@@ -278,6 +321,7 @@ def detect_static_watermark(video_path: Path, max_frames: int = 60) -> Detection
         x, y, w, h = cv2.boundingRect((cand.mask > 0).astype(np.uint8))
         cand.bbox = (int(x), int(y), int(w), int(h))
         cand.area = int((cand.mask > 0).sum())
+    candidates = merge_adjacent(candidates)
 
     return DetectionResult(heatmap=heatmap, score_map=score_map, candidates=candidates, median_frame=median_bgr)
 

@@ -4,7 +4,7 @@ Fremover 是本机运行的去水印工具，支持**视频、图片、PDF、Wor
 
 | 文件 | 怎么去 | 成品 |
 | --- | --- | --- |
-| 视频（MP4 / MOV / MKV / WEBM…） | 视频修复模型参考前后帧，把被挡住的画面补回来 | H.264 MP4，保留原音轨 |
+| 视频（MP4 / MOV / MKV / WEBM…） | 视频修复模型参考前后帧，把被挡住的画面补回来 | MP4（H.264；10 位 / HDR 源输出 10 位 HEVC），保留每帧时间戳、全部音轨、字幕、章节和元数据 |
 | 图片（PNG / JPG / WEBP / BMP / TIFF） | **自动识别**水印（也可框选），LaMa 图片修复模型补出自然纹理 | 与原图同格式，PNG 保留透明通道 |
 | PDF | 单独存放的水印对象（文字、图片、表单对象、水印图层、水印批注）**直接从文件里删除**；扫描页、插图上印着的水印**自动识别**后按原分辨率就地修补 | 新 PDF；正文、文字层都保留 |
 | Word（.docx；.doc / .wps / .rtf 需本机装有 Word） | 页眉里的文字水印、图片水印（Word / WPS 的「水印」功能生成的）**直接删除**；插图里印着的水印**自动识别**后修补放回 | 新 .docx，其他内容按字节原样保留 |
@@ -17,9 +17,11 @@ Fremover 是本机运行的去水印工具，支持**视频、图片、PDF、Wor
   - **OpenCV（无显卡）**：传统逐帧修补，只作没有 NVIDIA 显卡时的兜底。
 - **定位水印**
   - **自动检测**：多帧统计找出固定位置的水印候选，再用 SAM 2.1 精修出水印的真实轮廓（像素级，不是一整块矩形）。
-  - **拖框 / 点选**：在画面上框住水印，SAM 2.1 自动分割；勾选“随画面移动”后逐帧跟踪移动的水印。
+  - **拖框 / 点选**：在画面上框住水印，SAM 2.1 自动分割；勾选“随画面移动”后逐帧跟踪移动的水印（在哪一帧标记都行，前后两个方向都跟踪，内存不随视频长度增长）。
+  - 同一行里相邻的几段文字（如 “SAMPLE” 和 “WM”）会合并成一个候选。
   - 命令行另支持水印模板图匹配、自备遮罩图。
-- **只动水印区域**：每个水印单独裁出一块（含周围上下文）以原分辨率送进模型，修好后羽化贴回，水印以外的像素完全不变；显存占用低（ProPainter 约 2 GB）。
+- **只动水印区域**：每个水印单独裁出一块（含周围上下文）以原分辨率送进模型，修好后羽化贴回；水印以外的像素按解码出的原始数据直接送进编码器，不做任何颜色转换。移动的水印按时间窗口只裁它在这一段里经过的范围，范围太大时缩短窗口而不是缩小画面。显存占用低（ProPainter 约 2 GB）。
+- **不丢帧、不错位**：逐帧沿用原视频的时间戳，可变帧率的手机录像、录屏也不会丢帧或音画不同步；音轨比画面短时画面不会被截短。竖屏（带旋转信息）的视频输出为正向画面。
 
 > ⚠️ ProPainter（NTU S-Lab License 1.0）与 MiniMax-Remover（CC BY-NC 4.0）**仅限非商业用途**。请只处理你拥有版权或已获授权的文件。
 
@@ -94,6 +96,7 @@ python -m venv .venv
 - RTX 50 系（Blackwell）必须用 cu128 或更新的 PyTorch；老显卡可换成 `cu126` 等索引。
 - `setup_models.py` 会下载约 3.9 GB：ProPainter 代码与权重（`third_party/`、`models/propainter`）、MiniMax-Remover（`models/minimax-remover`）、SAM 2.1 Large（`models/sam2.1-hiera-large`）、LaMa（`models/lama`，约 200 MB，带 MD5 校验）、Florence-2 Large（`models/florence-2-large`，约 1.5 GB，用于自动识别图片里的水印），都固定版本、不进 git。可只下载一部分：`setup_models.py lama florence sam2`。
 - PDF / Word 用到的 PyMuPDF、pikepdf、lxml、pywin32 已在 `requirements.txt` 里；Word 页面预览和 .doc 转换需要本机装有 Microsoft Word。已装过旧版本的，补一句 `pip install -r requirements.txt` 和 `setup_models.py lama florence` 即可。
+- 视频读写用 PyAV（`av`，自带 H.264 / HEVC 编码器）；ffmpeg 仍用于把音轨、字幕、元数据合并回成品。从 1.3 升级的，再运行一次 `pip install -r requirements.txt`。
 - 缺少某个模型时，网页上对应的选项会变灰并提示原因，其他功能照常可用。
 
 ## 命令行
@@ -133,6 +136,15 @@ python -m venv .venv
 
 常用参数：`--engine propainter|minimax|lama|opencv`、`--dilate`（遮罩外扩像素，默认 3）、`--feather`（羽化，默认 3）、`--crf`（画质，默认 16）、`--minimax-steps`（默认 6）。`--help` 查看全部。
 
+## 测试
+
+```bash
+.venv\Scripts\python -m pip install pytest
+.venv\Scripts\python -m pytest
+```
+
+测试用 ffmpeg 现场生成小视频（可变帧率、音轨偏短、带旋转、10 位 HDR、多音轨 + 字幕），检查成品帧数、每帧时间戳、各条流和元数据是否完整，水印是否去掉、其余像素是否不变；装有 ProPainter 时还会实际跑一次修复。
+
 ## 界面语言
 
 网页默认英文，右上角下拉框可切换为简体中文，切换后立即生效、不丢当前进度，选择记在浏览器里（`localStorage` 键 `wmc-lang`）。
@@ -148,6 +160,8 @@ python -m venv .venv
 - 有残影：把「遮罩外扩」调大（如 6–8），水印的描边、发光会被一起盖住。
 - 固定机位、水印下方的背景从未露出过：换「高质量」引擎（MiniMax），它会生成合理内容，而不是只能从前后帧借像素。
 - 长视频按时间窗口分段处理，内存和显存不随时长增长；处理在后台排队进行，可以在任务列表里取消。
+- HDR 视频会保留 10 位色深和色彩标记（BT.2020 / PQ / HLG），但母版显示元数据（MaxCLL 等）不会带过去。
+- 图形字幕（DVD / 蓝光的图片字幕）放不进 MP4，会被去掉；文字字幕转为 MP4 字幕保留。
 
 ## 代码结构
 

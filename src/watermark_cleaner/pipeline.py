@@ -1,10 +1,10 @@
 """Crop-and-window watermark removal driver shared by the CLI and the web app.
 
-1. Plan one crop around the union of all watermark masks, with surrounding context,
-   sized for the engine (aligned, within its memory budget).
-2. Walk the video in overlapping temporal windows; feed each window's crops to the engine.
-3. Cross-fade the overlaps, paste results back through a feathered mask, and pipe the
-   full frames to ffmpeg (H.264) with the original audio.
+1. Walk the video in overlapping temporal windows.
+2. For each window, plan one crop per watermark (with surrounding context) from the masks
+   of that window's frames, sized for the engine (aligned, within its memory budget).
+3. Feed each window's crops to the engine, cross-fade the overlaps, paste results back
+   through a feathered mask, and encode the full frames with their original timestamps.
 
 Pixels outside the (dilated, feathered) mask are never touched.
 """
@@ -22,12 +22,14 @@ import numpy as np
 
 from .engines import Engine, EngineSpec
 from .i18n import tr
-from .masking import BBox, MaskTrack, dilate, feather_alpha, union_bbox
-from .video_io import H264Writer, iter_frames, probe
+from .masking import BBox, MaskTrack, dilate, feather_alpha, mask_regions, union_bbox
+from .video_io import SourceFrame, VideoWriter, iter_frames, iter_source_frames, probe
 
 LOGGER = logging.getLogger(__name__)
 
 ProgressFn = Callable[[int, int], None]
+
+MIN_WINDOW = 16   # shortest window a moving watermark's crop is split into
 
 
 class Cancelled(RuntimeError):
@@ -46,6 +48,10 @@ class Region:
     @property
     def scaled(self) -> bool:
         return (self.w, self.h) != (self.work_w, self.work_h)
+
+    @property
+    def downscaled(self) -> bool:
+        return self.work_w < self.w
 
 
 def _grow(a0: int, a1: int, limit: int, length: int) -> Tuple[int, int]:
@@ -89,11 +95,11 @@ def plan_region(bbox: BBox, frame_w: int, frame_h: int, spec: EngineSpec, dilate
     return Region(x0, y0, cw, ch, work_w, work_h)
 
 
-def plan_regions(track: MaskTrack, frame_w: int, frame_h: int, spec: EngineSpec, dilate_px: int = 0) -> List[Region]:
-    """One crop per separate watermark; crops that would overlap are merged into one."""
-    boxes = track.regions()
+def plan_regions(boxes: List[BBox], frame_w: int, frame_h: int, spec: EngineSpec, dilate_px: int = 0) -> List[Region]:
+    """One crop per separate watermark box; crops that would overlap are merged into one."""
+    boxes = list(boxes)
     if not boxes:
-        raise ValueError(tr("遮罩为空：没有需要去除的区域。"))
+        return []
     while True:
         regions = [plan_region(b, frame_w, frame_h, spec, dilate_px) for b in boxes]
         merged = False
@@ -109,6 +115,14 @@ def plan_regions(track: MaskTrack, frame_w: int, frame_h: int, spec: EngineSpec,
                 break
         if not merged:
             return regions
+
+
+def _to8(img: np.ndarray) -> np.ndarray:
+    return (img >> 8).astype(np.uint8) if img.dtype == np.uint16 else img
+
+
+def _from8(img: np.ndarray, dtype) -> np.ndarray:
+    return img.astype(np.uint16) * 257 if dtype == np.uint16 else img
 
 
 def _to_work(img: np.ndarray, region: Region, interpolation: int) -> np.ndarray:
@@ -128,9 +142,14 @@ def _crop(img: np.ndarray, region: Region) -> np.ndarray:
 
 
 def _run_window(engine: Engine, region: Region, frames: List[np.ndarray], masks: List[np.ndarray]) -> List[np.ndarray]:
-    """Inpaint one window. Returns BGR crops at crop size (not work size)."""
-    down = cv2.INTER_AREA if region.work_w < region.w else cv2.INTER_CUBIC
-    rgb = np.stack([_to_work(cv2.cvtColor(_crop(f, region), cv2.COLOR_BGR2RGB), region, down) for f in frames])
+    """Inpaint one window. Returns BGR crops at crop size (not work size), in the frames' dtype.
+
+    Engines work on 8-bit RGB; 16-bit (10-bit / HDR) frames are reduced for the model only,
+    the composite keeps full depth outside the watermark.
+    """
+    dtype = frames[0].dtype
+    down = cv2.INTER_AREA if region.downscaled else cv2.INTER_CUBIC
+    rgb = np.stack([_to_work(cv2.cvtColor(_to8(_crop(f, region)), cv2.COLOR_BGR2RGB), region, down) for f in frames])
     work_masks = np.stack([_to_work(m, region, cv2.INTER_NEAREST) > 0 for m in masks])
     if not work_masks.any():
         return [_crop(f, region).copy() for f in frames]
@@ -143,26 +162,48 @@ def _run_window(engine: Engine, region: Region, frames: List[np.ndarray], masks:
                    w=region.work_w, h=region.work_h, frames=len(frames))
             ) from exc
         raise
-    return [_from_work(cv2.cvtColor(o, cv2.COLOR_RGB2BGR), region) for o in out]
+    return [_from8(_from_work(cv2.cvtColor(o, cv2.COLOR_RGB2BGR), region), dtype) for o in out]
 
 
-def _composite(frame: np.ndarray, crop_out: np.ndarray, mask_crop: np.ndarray, region: Region, feather_px: int) -> None:
-    """Blend `crop_out` into `frame` (in place) through the feathered mask."""
-    alpha = feather_alpha(mask_crop, feather_px)[..., None]
-    target = _crop(frame, region)
-    blended = target.astype(np.float32) * (1 - alpha) + crop_out.astype(np.float32) * alpha
-    target[:] = np.clip(blended + 0.5, 0, 255).astype(np.uint8)
-
-
-def _ramp(length: int, overlap: int, fade_in: bool, fade_out: bool) -> np.ndarray:
+def _ramp(length: int, fade_in: int, fade_out: int) -> np.ndarray:
+    """Window weights: rise over the first `fade_in` frames, fall over the last `fade_out`."""
     w = np.ones(length, np.float32)
-    for j in range(min(overlap, length)):
-        v = (j + 1) / (overlap + 1)
-        if fade_in:
-            w[j] = min(w[j], v)
-        if fade_out:
-            w[length - 1 - j] = min(w[length - 1 - j], v)
+    for j in range(min(fade_in, length)):
+        w[j] = min(w[j], (j + 1) / (fade_in + 1))
+    for j in range(min(fade_out, length)):
+        w[length - 1 - j] = min(w[length - 1 - j], (j + 1) / (fade_out + 1))
     return w
+
+
+@dataclass
+class _Piece:
+    """One window's inpainted crop of one frame, with its cross-fade weight."""
+
+    region: Region
+    pixels: np.ndarray
+    weight: float
+
+
+def _composite(frame: np.ndarray, pieces: List[_Piece], mask: np.ndarray, dilate_px: int, feather_px: int) -> None:
+    """Average the pieces covering each pixel and blend them into `frame` (in place)
+    through the dilated, feathered mask."""
+    x0, y0 = min(p.region.x for p in pieces), min(p.region.y for p in pieces)
+    x1 = max(p.region.x + p.region.w for p in pieces)
+    y1 = max(p.region.y + p.region.h for p in pieces)
+    box = Region(x0, y0, x1 - x0, y1 - y0, x1 - x0, y1 - y0)
+    total = np.zeros((box.h, box.w, 3), np.float32)
+    weight = np.zeros((box.h, box.w, 1), np.float32)
+    for p in pieces:
+        ys = slice(p.region.y - y0, p.region.y - y0 + p.region.h)
+        xs = slice(p.region.x - x0, p.region.x - x0 + p.region.w)
+        total[ys, xs] += p.pixels.astype(np.float32) * p.weight
+        weight[ys, xs] += p.weight
+    filled = total / np.maximum(weight, 1e-6)
+    alpha = feather_alpha(dilate(_crop(mask, box), dilate_px), feather_px)[..., None] * (weight > 0)
+    target = _crop(frame, box)
+    top = 65535 if frame.dtype == np.uint16 else 255
+    blended = target.astype(np.float32) * (1 - alpha) + filled * alpha
+    target[:] = np.clip(blended + 0.5, 0, top).astype(frame.dtype)
 
 
 def process_clip(
@@ -179,65 +220,77 @@ def process_clip(
     progress: Optional[ProgressFn] = None,
     cancelled: Optional[Callable[[], bool]] = None,
 ) -> int:
-    """Stream frames through the engine; call `emit(index, cleaned_frame)` in order."""
+    """Stream frames through the engine; call `emit(index, cleaned_frame)` in order.
+
+    A static watermark gets the same crop in every window. A moving one is cropped around
+    the path it takes inside the window only; when that path is too large for the engine
+    at full resolution, the window is shortened (down to MIN_WINDOW frames) rather than
+    downscaling the crop.
+    """
     spec = engine.spec
-    regions = plan_regions(track, frame_w, frame_h, spec, dilate_px)
-    for r in regions:
-        LOGGER.info("处理区域 x=%d y=%d %dx%d → 引擎输入 %dx%d", r.x, r.y, r.w, r.h, r.work_w, r.work_h)
+    if not track.regions():
+        raise ValueError(tr("遮罩为空：没有需要去除的区域。"))
+    static_regions = None
+    if track.static is not None:
+        static_regions = plan_regions(track.regions(), frame_w, frame_h, spec, dilate_px)
+        for r in static_regions:
+            LOGGER.info("处理区域 x=%d y=%d %dx%d → 引擎输入 %dx%d", r.x, r.y, r.w, r.h, r.work_w, r.work_h)
+
+    def window_regions(begin: int, count: int) -> List[Region]:
+        if static_regions is not None:
+            return static_regions
+        union = track.union_of(range(begin, begin + count))
+        return plan_regions(mask_regions(union), frame_w, frame_h, spec, dilate_px)
 
     length, overlap = spec.chunk_frames, min(spec.overlap_frames, spec.chunk_frames - 1)
     source = iter(frames_iter)
-    buffer: List[np.ndarray] = []                       # full frames of the current window
-    mask_cache: Dict[Tuple[int, int], np.ndarray] = {}  # (region, frame) -> dilated mask crop
-    acc: Dict[Tuple[int, int], Tuple[np.ndarray, float]] = {}
+    buffer: List[np.ndarray] = []                 # full frames not emitted yet
+    pieces: Dict[int, List[_Piece]] = {}          # frame index -> inpainted crops
     first = start_index
+    carried = 0                                   # leading frames shared with the previous window
     done = 0
-    exhausted = False
-
-    def mask_crop(r: int, idx: int) -> np.ndarray:
-        key = (r, idx)
-        if key not in mask_cache:
-            mask_cache[key] = dilate(_crop(track.get(idx), regions[r]), dilate_px)
-        return mask_cache[key]
+    lookahead = next(source, None)                # one frame ahead, to know which window is the last
 
     while True:
-        while len(buffer) < length and not exhausted:
-            frame = next(source, None)
-            if frame is None:
-                exhausted = True
-            else:
-                buffer.append(frame)
+        while len(buffer) < length and lookahead is not None:
+            buffer.append(lookahead)
+            lookahead = next(source, None)
+        exhausted = lookahead is None
         if not buffer:
             break
 
-        last = exhausted
-        indices = list(range(first, first + len(buffer)))
-        weights = _ramp(len(buffer), overlap, fade_in=first > start_index, fade_out=not last)
-        for r, region in enumerate(regions):
+        n = len(buffer)
+        regions = window_regions(first, n)
+        shortest = max(MIN_WINDOW, carried + 2)
+        while static_regions is None and n > shortest and any(r.downscaled for r in regions):
+            n = max(shortest, n // 2)
+            regions = window_regions(first, n)
+        last = exhausted and n == len(buffer)
+        keep = 0 if last else max(0, min(overlap, n - 1 - carried))
+        indices = list(range(first, first + n))
+        weights = _ramp(n, carried, keep)
+        for region in regions:
             if cancelled and cancelled():
                 raise Cancelled(tr("任务已取消。"))
-            outs = _run_window(engine, region, buffer, [mask_crop(r, i) for i in indices])
+            masks = [dilate(_crop(track.get(i), region), dilate_px) for i in indices]
+            outs = _run_window(engine, region, buffer[:n], masks)
             for idx, out, wgt in zip(indices, outs, weights):
-                prev = acc.get((r, idx))
-                val = out.astype(np.float32) * wgt
-                acc[(r, idx)] = (val, wgt) if prev is None else (prev[0] + val, prev[1] + wgt)
+                pieces.setdefault(idx, []).append(_Piece(region, out, float(wgt)))
 
-        keep = 0 if last else overlap
-        final_count = len(buffer) - keep
+        final_count = n - keep
         for k in range(final_count):
             idx = indices[k]
             frame = buffer[k].copy()
-            for r, region in enumerate(regions):
-                total_val, total_w = acc.pop((r, idx))
-                crop_out = np.clip(total_val / max(total_w, 1e-6) + 0.5, 0, 255).astype(np.uint8)
-                _composite(frame, crop_out, mask_crop(r, idx), region, feather_px)
-                mask_cache.pop((r, idx), None)
+            frame_pieces = pieces.pop(idx, None)
+            if frame_pieces:
+                _composite(frame, frame_pieces, track.get(idx), dilate_px, feather_px)
             emit(idx, frame)
             done += 1
             if progress:
                 progress(done, total)
         buffer = buffer[final_count:]
         first += final_count
+        carried = keep
         if last:
             break
     return done
@@ -257,11 +310,24 @@ def remove_watermark(
     info = probe(input_path)
     if (track.height, track.width) != (info.height, info.width):
         raise ValueError(tr("遮罩尺寸 {mw}x{mh} 与视频 {w}x{h} 不一致。", mw=track.width, mh=track.height, w=info.width, h=info.height))
-    writer = H264Writer(output_path, info.width, info.height, info.fps, audio_source=input_path, crf=crf)
+    if info.deep:
+        LOGGER.info("源视频为 %d 位色深：输出 10 位 HEVC，保留色彩标记。", info.bit_depth)
+    writer = VideoWriter(output_path, info, source=input_path, crf=crf)
+    originals: Dict[int, SourceFrame] = {}   # decoded frames still in flight, by index
+
+    def frames():
+        for i, source in enumerate(iter_source_frames(input_path)):
+            originals[i] = source
+            yield source.image
+
+    def emit(i: int, frame: np.ndarray) -> None:
+        original = originals.pop(i)
+        writer.write(frame, original.pts, original)
+
     try:
         count = process_clip(
-            iter_frames(input_path), track, engine, info.width, info.height,
-            emit=lambda _i, frame: writer.write(frame),
+            frames(), track, engine, info.width, info.height,
+            emit=emit,
             total=info.frame_count, dilate_px=dilate_px, feather_px=feather_px,
             progress=progress, cancelled=cancelled,
         )

@@ -18,6 +18,8 @@ fastapi==0.156.8
 uvicorn[standard]==0.54.0
 python-multipart==0.0.32
 aiofiles==25.1.0
+# Video decode/encode with per-frame timestamps (bundles libx264 / libx265).
+av==19.0.2
 # Documents: PDF parsing/rendering, Word XML; pywin32 drives Microsoft Word for .doc and page previews.
 pymupdf==2.0
 pikepdf==10.17.0

@@ -70,6 +70,21 @@ def union_bbox(a: Optional[BBox], b: Optional[BBox]) -> Optional[BBox]:
     return x0, y0, x1 - x0, y1 - y0
 
 
+def mask_regions(mask: np.ndarray, gap: int = 48) -> List[BBox]:
+    """Boxes around the separate parts of `mask`; parts closer than `gap` pixels are grouped."""
+    if not mask.any():
+        return []
+    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (gap, gap))
+    count, _, stats, _ = cv2.connectedComponentsWithStats(cv2.dilate(mask, kernel), connectivity=8)
+    boxes: List[BBox] = []
+    for i in range(1, count):
+        x, y, w, h = (int(v) for v in stats[i, :4])
+        inner = mask_bbox(mask[y:y + h, x:x + w])
+        if inner is not None:
+            boxes.append((x + inner[0], y + inner[1], inner[2], inner[3]))
+    return boxes
+
+
 @dataclass
 class MaskTrack:
     """Watermark masks for a whole video.
@@ -119,18 +134,16 @@ class MaskTrack:
 
     def regions(self, gap: int = 48) -> List[BBox]:
         """Boxes around separate watermarks; parts closer than `gap` pixels are grouped."""
-        union = self.union
-        if not union.any():
-            return []
-        kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (gap, gap))
-        count, _, stats, _ = cv2.connectedComponentsWithStats(cv2.dilate(union, kernel), connectivity=8)
-        boxes: List[BBox] = []
-        for i in range(1, count):
-            x, y, w, h = (int(v) for v in stats[i, :4])
-            inner = mask_bbox(union[y:y + h, x:x + w])
-            if inner is not None:
-                boxes.append((x + inner[0], y + inner[1], inner[2], inner[3]))
-        return boxes
+        return mask_regions(self.union, gap)
+
+    def union_of(self, indices) -> np.ndarray:
+        """Every pixel masked in at least one of the frames `indices`."""
+        if self.static is not None:
+            return self.static
+        union = np.zeros((self.height, self.width), np.uint8)
+        for i in indices:
+            union = np.maximum(union, self.get(i))
+        return union
 
     def get(self, index: int) -> np.ndarray:
         if self.static is not None:

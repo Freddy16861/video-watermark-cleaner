@@ -124,8 +124,7 @@ EN = {
         "ffmpeg wasn't found. Install it and add it to PATH (for example: winget install Gyan.FFmpeg).",
     "无法打开视频：{path}": "Couldn't open the video: {path}",
     "读取第 {index} 帧失败。": "Couldn't read frame {index}.",
-    "ffmpeg 编码中断，详见 {log}": "ffmpeg encoding stopped. See {log}",
-    "ffmpeg 编码失败（退出码 {code}），详见 {log}": "ffmpeg encoding failed (exit code {code}). See {log}",
+    "视频编码失败：{error}": "Video encoding failed: {error}",
     "无法把原音轨合并回成品视频。": "Couldn't merge the original audio back into the output video.",
     # SAM / Florence
     "缺少 SAM 2.1 权重，请运行 scripts/setup_models.py sam2": "SAM 2.1 weights are missing. Run scripts/setup_models.py sam2",
