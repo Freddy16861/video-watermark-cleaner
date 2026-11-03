@@ -10,8 +10,14 @@ Only non-commercial components are packaged here:
     MiniMax-Remover  weights only     (CC BY-NC 4.0); its code has no license, so the manifest
                                       only says where the app fetches it (pinned commit)
 
+Names (the ones published): 组件包-P.zip (ProPainter) and 组件包-M.zip (MiniMax) in the folder
+组件包 next to the project; with --bundle also 组件包.zip, that folder zipped as one download.
+The package version is in manifest.json, not in the file name, and the app identifies a
+package by its manifest, so renaming a file does not break importing it.
+
 Usage (after scripts/setup_models.py has downloaded them):
-    python scripts/make_component_packs.py                     # -> ../Fremover-组件包/
+    python scripts/make_component_packs.py                     # -> ../组件包/组件包-M.zip, 组件包-P.zip
+    python scripts/make_component_packs.py --bundle            # ... and ../组件包.zip
     python scripts/make_component_packs.py --out D:/packs propainter
 """
 
@@ -25,7 +31,8 @@ from datetime import date
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_OUT = ROOT.parent / "Fremover-组件包"
+DEFAULT_OUT = ROOT.parent / "组件包"
+FILE_NAMES = {"ProPainter": "组件包-P.zip", "MiniMax": "组件包-M.zip"}
 MIN_APP_VERSION = "1.3.0"
 NON_COMMERCIAL = "仅限非商业用途。不得用于商业目的，不得随收费产品提供，不得用于接单、公司业务等商业场景。"
 
@@ -58,7 +65,7 @@ def _commit(code_dir: str) -> str:
 
 
 def _build(out: Path, name: str, version: str, files: list[Path], extra: dict, texts: dict) -> Path:
-    target = out / f"Fremover-组件包-{name}-v{version}.zip"
+    target = out / FILE_NAMES[name]
     entries = [{"path": p.relative_to(ROOT).as_posix(), "size": p.stat().st_size, "sha256": _sha256(p)} for p in files]
     manifest = {"format": 1, "package": name.lower(), "name": name, "version": version,
                 "created": date.today().isoformat(), "min_app_version": MIN_APP_VERSION, **extra, "files": entries}
@@ -154,15 +161,36 @@ The weights are redistributed unmodified. Non-commercial use only.
 PACKS = {"propainter": pack_propainter, "minimax": pack_minimax}
 
 
+def bundle(out: Path) -> Path:
+    """The whole output folder as one ZIP next to it (<folder>.zip, entries under <folder>/),
+    for a single download."""
+    target = out.with_name(out.name + ".zip")
+    packs = sorted(out.glob("*.zip"))
+    tmp = target.with_suffix(".tmp")
+    with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED, allowZip64=True) as z:
+        z.writestr(out.name + "/", "")
+        for p in packs:
+            z.write(p, f"{out.name}/{p.name}")
+    tmp.replace(target)
+    with zipfile.ZipFile(target) as z:
+        if z.testzip() is not None:
+            raise SystemExit(f"合集包损坏：{target}")
+    print(f"{target}  {target.stat().st_size / 1e6:.1f} MB，含 {', '.join(p.name for p in packs)}")
+    return target
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="打包可导入 Fremover 的组件包（不压缩的 ZIP + manifest.json）。")
     parser.add_argument("packs", nargs="*", choices=sorted(PACKS), help="要打的包，默认全部")
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT, help=f"输出文件夹，默认 {DEFAULT_OUT}")
-    parser.add_argument("--version", default="1", help="包的版本号，写进文件名和 manifest，默认 1")
+    parser.add_argument("--version", default="1", help="包的版本号，写进 manifest，默认 1")
+    parser.add_argument("--bundle", action="store_true", help="另外把整个输出文件夹打成一个合集包（<文件夹名>.zip）")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     for name in args.packs or sorted(PACKS):
         PACKS[name](args.out, args.version)
+    if args.bundle:
+        bundle(args.out)
 
 
 if __name__ == "__main__":
