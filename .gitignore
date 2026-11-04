@@ -46,3 +46,6 @@ logs/
 
 # Intro video project (scripts, footage, renders) stays local
 videointro/
+
+# Written by the commercial build script; never committed.
+src/watermark_cleaner/_edition.py

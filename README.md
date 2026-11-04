@@ -154,6 +154,15 @@ python -m venv .venv
 - 加一种语言：在 `i18n.js` 复制 `MESSAGES.en` 翻译并登记到 `LANGUAGES`，再在 `i18n.py` 加对应的表和 `normalize()` 映射。
 - 命令行输出和日志保持中文。
 
+## 自用版与商用版（授权）
+
+同一份代码，两种版本：
+
+- **自用版**：从源码运行（`start-server.bat`、命令行）就是自用版。**不检查授权、不联网、不显示授权状态**，和以前完全一样。
+- **商用版**：商用打包脚本在打包前写入 `src/watermark_cleaner/_edition.py`（`EDITION = "commercial"`；该文件被 `.gitignore` 忽略，不进仓库）。商用版接入 [Fredicense](https://fredicense-api.freclcly.cn)：第一次联网领取试用，输入 `FRED-…` 授权码激活，之后可离线使用到凭证的离线期限；顶栏显示剩余天数，点开可激活或重新检查。未授权时“预览”和“开始去水印”被拒绝并弹出授权窗口，上传、识别、设置照常可用。
+
+实现见 `licensing.py`：Fredicense TypeScript SDK 的 Python 移植（Ed25519 验签用固定公钥 `production-v1`、绑定产品 / 设备 / 版本范围、时间回退检测、服务器拒绝后离线也保持拒绝）；设备标识是 Windows MachineGuid 按 SDK 同样方式算出的哈希，授权状态用 DPAPI 加密保存在 `%LOCALAPPDATA%\Fremover\license.dat`。测试时可设 `WMC_EDITION=commercial` 打开商用行为（只能打开，不能关闭）。授权检查在 Python 里实现，能挡住普通用户，但不能防住修改程序本身的人。
+
 ## 提示
 
 - 水印位置固定时**不要**勾选“随画面移动”：静态遮罩最稳，效果最好；跟踪只用于真正会移动的水印。
@@ -180,5 +189,6 @@ python -m venv .venv
 | `video_io.py` | OpenCV 解码、ffmpeg H.264 编码与音轨合并 |
 | `web/` | FastAPI 服务与网页（任务队列见 `jobs.py`、`workflow.py`） |
 | `i18n.py` | 服务端提示的中英文表（网页文字在 `web/static/i18n.js`） |
+| `licensing.py` | 商用版授权（Fredicense 客户端）；自用版直接放行 |
 
 `huggingface_space/` 是早期的 Hugging Face Space 原型，未随本次升级维护。

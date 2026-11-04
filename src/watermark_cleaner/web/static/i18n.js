@@ -169,6 +169,20 @@ MESSAGES.en = {
   "job.reveal": "Open folder",
   "footer.models": "Models used",
   "footer.license": "ProPainter and MiniMax-Remover are for non-commercial use only. Only process files you have the right to process.",
+  "license.title": "License",
+  "license.close": "Close",
+  "license.code": "License code",
+  "license.activate": "Activate",
+  "license.refresh": "Check again",
+  "license.note": "The trial starts the first time Fremover connects. After that it works offline; it checks in every few hours when online. Only a fingerprint of this computer is sent.",
+  "license.trial": "Trial · {days} days left",
+  "license.active": "Licensed · {days} days left",
+  "license.permanent": "Licensed",
+  "license.blocked": "Not activated",
+  "license.until": "Valid until {date}",
+  "license.offline": "offline, using the saved license",
+  "license.activated": "License activated. Thank you!",
+  "license.empty": "Enter your license code.",
 };
 
 MESSAGES.zh = {
@@ -331,6 +345,20 @@ MESSAGES.zh = {
   "job.reveal": "打开文件夹",
   "footer.models": "使用的模型",
   "footer.license": "ProPainter 与 MiniMax-Remover 仅限非商业用途。请只处理你有权处理的文件。",
+  "license.title": "授权",
+  "license.close": "关闭",
+  "license.code": "授权码",
+  "license.activate": "激活",
+  "license.refresh": "重新检查",
+  "license.note": "第一次联网时开始试用；之后可以离线使用，联网时每隔几小时自动校验一次。只会发送这台电脑的特征值，不上传硬件信息。",
+  "license.trial": "试用 · 剩余 {days} 天",
+  "license.active": "已授权 · 剩余 {days} 天",
+  "license.permanent": "已授权",
+  "license.blocked": "未激活",
+  "license.until": "有效期至 {date}",
+  "license.offline": "当前离线，使用已保存的授权",
+  "license.activated": "授权已激活，感谢支持！",
+  "license.empty": "请输入授权码。",
 };
 
 const LANGUAGES = [

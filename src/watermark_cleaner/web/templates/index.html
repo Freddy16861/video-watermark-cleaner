@@ -16,6 +16,7 @@
     <a class="brand" href="/"><span class="brand-mark">F.</span>Fremover<span class="local-tag" data-i18n="brand.local">Local</span></a>
     <div class="header-actions">
       <span id="service-status" class="service-status" data-i18n="status.connecting">Connecting…</span>
+      <button id="license-status" class="license-status" type="button" aria-haspopup="dialog" aria-controls="license-dialog" hidden></button>
       <span id="lang-slot"></span>
       <button id="theme-toggle" class="icon-button" type="button" data-i18n-title="theme.toggle" data-i18n-aria="theme.aria">◐</button>
       <button id="settings-toggle" class="quiet-button" type="button" aria-expanded="false" aria-controls="settings-panel" data-i18n="settings.open">Preferences</button>
@@ -143,9 +144,28 @@
     </div>
   </section>
 
-  <div class="platforms"><span data-i18n="footer.models">Models used</span>ProPainter<i>·</i>MiniMax-Remover<i>·</i>LaMa<i>·</i>Florence-2<i>·</i>SAM 2.1<i>·</i>OpenCV<i>·</i>PyMuPDF</div>
+  <div class="platforms"><span data-i18n="footer.models">Models used</span>ProPainter<i>·</i>MiniMax-Remover<i>·</i>LaMa<i>·</i>Florence-2<i>·</i>SAM 2.1<i>·</i>OpenCV<i>·</i>PDFium</div>
   <footer><span>Fremover v{{VERSION}}</span><span data-i18n="footer.license"></span></footer>
 </div>
+<!-- License (commercial edition only) -->
+<dialog id="license-dialog" class="license-dialog card" aria-labelledby="license-title">
+  <form id="license-form" method="dialog">
+    <div class="section-heading">
+      <h2 id="license-title" data-i18n="license.title">License</h2>
+      <button id="license-close" class="icon-button" type="button" data-i18n-aria="license.close">×</button>
+    </div>
+    <p id="license-state" class="license-state"></p>
+    <label class="license-field"><span data-i18n="license.code">License code</span>
+      <input id="license-code" type="text" autocomplete="off" spellcheck="false" placeholder="FRED-…">
+    </label>
+    <p id="license-error" class="license-error" role="alert" hidden></p>
+    <div class="license-actions">
+      <button id="license-refresh" class="quiet-button" type="button" data-i18n="license.refresh">Check again</button>
+      <button id="license-activate" class="primary-button" type="submit"><span data-i18n="license.activate">Activate</span><span>→</span></button>
+    </div>
+    <p class="small-note" data-i18n="license.note"></p>
+  </form>
+</dialog>
 <div id="toast" class="toast" role="status" hidden></div>
 <script src="/static/i18n.js?v={{VERSION}}"></script>
 <script src="/static/app.js?v={{VERSION}}"></script>
