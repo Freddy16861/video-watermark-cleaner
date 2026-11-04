@@ -26,7 +26,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from .. import __version__, paths
+from .. import __version__, licensing, paths
 from ..detector import detect_static_watermark
 from ..engines import DEFAULT_DOCUMENT_ENGINE, DEFAULT_ENGINE, DEFAULT_IMAGE_ENGINE, ENGINES, describe_engines
 from ..i18n import get_language, set_language, tr
@@ -70,6 +70,17 @@ async def ui_language(request, call_next):
 
 
 # -- helpers --------------------------------------------------------------------------
+
+async def _require_license() -> None:
+    """Refuse to process files when the commercial edition is not licensed (no-op in the
+    personal edition). The page opens the license dialog on X-License-Required."""
+    if not licensing.is_commercial():
+        return
+    try:
+        await _in_thread(licensing.require_access)
+    except licensing.LicenseError as exc:
+        raise HTTPException(status_code=403, detail=str(exc), headers={"X-License-Required": exc.code}) from exc
+
 
 def _session(session_id: str):
     try:
@@ -205,7 +216,39 @@ async def status() -> Dict[str, Any]:
         "documents": {"pdf": pdf_unavailable_reason(), "word_preview": word_unavailable_reason()},
         "output_dir": str(OUTPUT_DIR),
         "busy": JOBS.busy(),
+        "edition": paths.edition(),
     }
+
+
+# -- license (commercial edition) -------------------------------------------------------
+
+class ActivateRequest(BaseModel):
+    code: str = Field(..., max_length=200)
+
+
+@app.get("/api/license")
+async def license_status() -> Dict[str, Any]:
+    return await _in_thread(licensing.status)
+
+
+@app.post("/api/license/activate")
+async def license_activate(req: ActivateRequest) -> Dict[str, Any]:
+    if not licensing.is_commercial():
+        raise HTTPException(status_code=404, detail=tr("这个版本不需要授权。"))
+    result = await _in_thread(licensing.client().activate, req.code)
+    if result["allowed"]:
+        return {"edition": "commercial", **result}
+    # a rejected code leaves the current license (e.g. the trial) as it was
+    current = await _in_thread(licensing.client().status, False)
+    return {"edition": "commercial", **current, "activation_error": result["message"]}
+
+
+@app.post("/api/license/refresh")
+async def license_refresh() -> Dict[str, Any]:
+    if not licensing.is_commercial():
+        raise HTTPException(status_code=404, detail=tr("这个版本不需要授权。"))
+    result = await _in_thread(licensing.client().refresh)
+    return {"edition": "commercial", **result}
 
 
 # -- sessions ---------------------------------------------------------------------------
@@ -478,6 +521,7 @@ async def delete_object(session_id: str, object_id: str) -> Dict[str, Any]:
 
 @app.post("/api/sessions/{session_id}/preview")
 async def preview(session_id: str, req: PreviewRequest) -> Response:
+    await _require_license()
     session = _session(session_id)
     media = session_media(session)
     struct, pixel = split_selection(session, req.object_ids)
@@ -569,6 +613,7 @@ async def _preview_video(session, req: "PreviewRequest", pixel: List[Dict[str, A
 
 @app.post("/api/jobs")
 async def create_job(req: JobRequest) -> Dict[str, Any]:
+    await _require_license()
     session = _session(req.session_id)
     media = session_media(session)
     struct, pixel = split_selection(session, req.object_ids)

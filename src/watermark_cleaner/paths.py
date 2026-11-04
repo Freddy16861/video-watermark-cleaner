@@ -22,6 +22,24 @@ SAM2_WEIGHTS = MODELS_DIR / "sam2.1-hiera-large"
 LAMA_WEIGHTS = MODELS_DIR / "lama"
 FLORENCE_WEIGHTS = MODELS_DIR / "florence-2-large"
 
+# Per-user state that outlives reinstalls (the license).
+USER_DATA_DIR = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "Fremover"
+LICENSE_FILE = USER_DATA_DIR / "license.dat"
+
+
+def edition() -> str:
+    """"commercial" in a packaged commercial build, else "personal". The build script writes
+    `_edition.py` (EDITION = "commercial") before packaging; it is not in the repository,
+    so running from source is always the personal edition. WMC_EDITION=commercial turns
+    the commercial behaviour on for testing; nothing turns it off."""
+    try:
+        from ._edition import EDITION  # type: ignore[import-not-found]
+    except ImportError:
+        EDITION = "personal"
+    if os.environ.get("WMC_EDITION") == "commercial":
+        return "commercial"
+    return "commercial" if EDITION == "commercial" else "personal"
+
 
 def add_to_sys_path(path: Path) -> None:
     entry = str(path)

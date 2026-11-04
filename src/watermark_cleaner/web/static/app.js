@@ -28,6 +28,7 @@ const state = {
   settings: { ...DEFAULTS },
   jobs: [],
   openPlayers: new Set(),
+  license: null,      // /api/license; edition "personal" has nothing to show
 };
 
 // ---------------------------------------------------------------- utilities
@@ -58,7 +59,9 @@ async function api(path, options = {}) {
   if (!res.ok) {
     let detail = t("err.request", { status: res.status });
     try { const body = await res.json(); if (body.detail) detail = typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail); } catch (e) { /* not json */ }
-    throw new Error(detail);
+    const error = new Error(detail);
+    error.license = res.headers.get("X-License-Required");   // commercial edition: not licensed
+    throw error;
   }
   return res;
 }
@@ -155,6 +158,85 @@ async function loadStatus() {
   el.textContent = s.gpu ? t("status.gpu", { gpu: s.gpu.replace(/^NVIDIA GeForce /, "") }) : t("status.nogpu");
   el.className = "service-status " + (s.gpu ? "online" : "warn");
   renderEngines();
+}
+
+// ---------------------------------------------------------------- license (commercial edition)
+
+const DAY_MS = 86400000;
+
+function licenseSummary(lic) {
+  if (!lic.allowed) return t("license.blocked");
+  if (lic.state === "PERMANENT") return t("license.permanent");
+  const days = Math.max(1, Math.ceil(lic.remaining_ms / DAY_MS));
+  return t(lic.state === "TRIAL" ? "license.trial" : "license.active", { days });
+}
+
+function renderLicense() {
+  const lic = state.license;
+  const button = $("license-status");
+  button.hidden = !lic || lic.edition !== "commercial";
+  if (button.hidden) return;
+  const ending = lic.allowed && lic.remaining_ms !== null && lic.remaining_ms < 3 * DAY_MS;
+  button.textContent = licenseSummary(lic);
+  button.className = "license-status" + (!lic.allowed ? " error" : ending ? " warn" : "");
+
+  const line = $("license-state");
+  line.replaceChildren();
+  const strong = document.createElement("strong");
+  strong.textContent = licenseSummary(lic);
+  line.append(strong);
+  const extra = [];
+  if (lic.allowed && lic.expires_at) extra.push(t("license.until", { date: new Date(lic.expires_at).toLocaleDateString(I18N.get()) }));
+  if (lic.allowed && lic.offline) extra.push(t("license.offline"));
+  if (!lic.allowed && lic.message) extra.push(lic.message);
+  if (extra.length) line.append(document.createElement("br"), extra.join(" · "));
+}
+
+function showLicenseError(message) {
+  const el = $("license-error");
+  el.textContent = message || "";
+  el.hidden = !message;
+}
+
+function openLicense(message) {
+  renderLicense();
+  showLicenseError(message);
+  const dialog = $("license-dialog");
+  if (!dialog.open) dialog.showModal();
+  $("license-code").focus();
+}
+
+async function loadLicense() {
+  try {
+    state.license = await (await api("/api/license")).json();
+  } catch (e) {
+    state.license = null;
+  }
+  renderLicense();
+  if (state.license?.edition === "commercial" && !state.license.allowed) openLicense();
+}
+
+async function licenseAction(path, body) {
+  const buttons = [$("license-activate"), $("license-refresh")];
+  for (const b of buttons) b.disabled = true;
+  showLicenseError("");
+  try {
+    state.license = await (await api(path, body ? { json: body } : { method: "POST" })).json();
+    renderLicense();
+    if (state.license.activation_error) {
+      showLicenseError(state.license.activation_error);   // the code was refused; the current license stays
+    } else if (state.license.allowed) {
+      $("license-dialog").close();
+      $("license-code").value = "";
+      toast(body ? t("license.activated") : licenseSummary(state.license));
+    } else {
+      showLicenseError(state.license.message);
+    }
+  } catch (e) {
+    showLicenseError(e.message);
+  } finally {
+    for (const b of buttons) b.disabled = false;
+  }
 }
 
 function engineKind() { return currentMedia() === "video" ? "video" : "image"; }
@@ -627,7 +709,7 @@ async function runPreview() {
     setView("preview");
     refreshStage();
   } catch (e) {
-    toast(e.message, true);
+    if (e.license) openLicense(e.message); else toast(e.message, true);
   } finally {
     setBusy(null);
   }
@@ -645,7 +727,7 @@ async function runJob() {
     await refreshJobs();
     document.querySelector(".queue-section").scrollIntoView({ behavior: "smooth", block: "start" });
   } catch (e) {
-    toast(e.message, true);
+    if (e.license) openLicense(e.message); else toast(e.message, true);
   } finally {
     button.disabled = state.selected.size === 0 || (needsEngine() && !state.engine);
   }
@@ -774,6 +856,15 @@ function wire() {
   });
   $("settings-toggle").addEventListener("click", () => toggleSettings());
   $("settings-close").addEventListener("click", () => toggleSettings(false));
+  $("license-status").addEventListener("click", () => openLicense());
+  $("license-close").addEventListener("click", () => $("license-dialog").close());
+  $("license-form").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const code = $("license-code").value.trim();
+    if (!code) { showLicenseError(t("license.empty")); $("license-code").focus(); return; }
+    licenseAction("/api/license/activate", { code });
+  });
+  $("license-refresh").addEventListener("click", () => licenseAction("/api/license/refresh"));
   for (const id of ["set-dilate", "set-feather", "set-crf", "set-steps", "set-opencv", "set-theme"]) $(id).addEventListener("change", saveSettings);
   $("settings-reset").addEventListener("click", () => { store("wmc-settings", DEFAULTS); try { localStorage.removeItem("wmc-theme"); } catch (e) { /* ignore */ } loadSettings(); saveSettings(); toast(t("toast.reset")); });
 
@@ -835,6 +926,7 @@ function relocalize() {
   if (state.busy) $("stage-busy-text").textContent = t(state.busy);
   loadStatus();   // engine names come from the service in the chosen language
   refreshJobs();
+  if (state.license?.edition === "commercial") loadLicense();   // its message is in the service's language
 }
 
 $("lang-slot").replaceWith(I18N.select());
@@ -846,3 +938,4 @@ applyTheme(state.settings.theme);
 wire();
 loadStatus();
 refreshJobs();
+loadLicense();

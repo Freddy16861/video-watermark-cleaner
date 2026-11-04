@@ -334,6 +334,14 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(f"不支持的文件类型：{args.input.suffix}")
     if args.output is None and not args.list:
         parser.error("请用 --output 指定输出文件。")
+    if not args.list:
+        from . import licensing
+
+        try:
+            licensing.require_access()   # no-op in the personal edition
+        except licensing.LicenseError as exc:
+            logging.getLogger(__name__).error("%s", exc)
+            return 2
     if media != "video":
         if args.input.suffix.lower() in (".doc", ".wps", ".rtf"):
             parser.error("命令行只支持 .docx；请先在 Word 里另存为 .docx。")

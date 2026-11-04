@@ -39,7 +39,10 @@ ai = [
     "safetensors>=0.4",
 ]
 
-dev = ["pytest>=8"]
+# License checks of the commercial edition (Fredicense).
+license = ["cryptography>=42", "node-semver>=0.9"]
+
+dev = ["pytest>=8", "cryptography>=42", "node-semver>=0.9"]
 
 [project.scripts]
 fremover = "watermark_cleaner.cli:main"
