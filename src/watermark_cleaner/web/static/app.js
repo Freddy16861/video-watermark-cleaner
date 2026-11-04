@@ -239,6 +239,80 @@ async function licenseAction(path, body) {
   }
 }
 
+// ---------------------------------------------------------------- component packages (导入模型包)
+
+let importTimer = null;
+
+function renderComponents(data) {
+  $("components-group").hidden = data.importable === false;
+  const list = $("component-list");
+  list.replaceChildren();
+  for (const pkg of data.packages || []) {
+    const row = document.createElement("div");
+    row.className = "component-row";
+    const name = document.createElement("div");
+    name.textContent = pkg.name;
+    const hint = document.createElement("small");
+    hint.textContent = t(`components.hint.${pkg.package}`);
+    name.append(hint);
+    const status = document.createElement("span");
+    const ready = pkg.installed && !pkg.unavailable;
+    status.className = "component-state" + (ready ? " ok" : "");
+    status.textContent = !pkg.installed ? t("components.missing")
+      : pkg.version ? t("components.installedVersion", { version: pkg.version }) : t("components.installed");
+    if (pkg.unavailable) status.title = pkg.unavailable;
+    row.append(name, status);
+    list.append(row);
+  }
+  renderImport(data.import || { state: "idle" });
+}
+
+function renderImport(task) {
+  const running = task.state === "running";
+  $("component-progress").hidden = !running;
+  $("component-import").disabled = running;
+  $("component-cancel").hidden = !running;
+  if (running) {
+    $("component-stage").textContent = t("components.progress", { stage: task.stage || "", pct: Math.round((task.progress || 0) * 100) });
+    $("component-fill").style.width = `${Math.round((task.progress || 0) * 100)}%`;
+  }
+}
+
+async function loadComponents() {
+  try { renderComponents(await (await api("/api/components")).json()); } catch (e) { /* the service status shows offline */ }
+}
+
+async function pollImport() {
+  clearTimeout(importTimer);
+  let task;
+  try { task = await (await api("/api/components/import")).json(); } catch (e) { importTimer = setTimeout(pollImport, 2000); return; }
+  renderImport(task);
+  if (task.state === "running") { importTimer = setTimeout(pollImport, 700); return; }
+  if (task.state === "done") {
+    const names = (task.installed || []).map((p) => p.name).join(", ");
+    toast(t("components.done", { names }));
+    for (const w of task.warnings || []) toast(w, true);
+  } else if (task.state === "error") {
+    toast(task.error, true);
+  }
+  loadComponents();
+  loadStatus();   // engines may have become available
+}
+
+async function importComponents() {
+  const button = $("component-import");
+  button.disabled = true;
+  try {
+    const picked = await (await api("/api/components/pick", { method: "POST" })).json();
+    if (!picked.path) { button.disabled = false; return; }
+    renderImport(await (await api("/api/components/import", { json: { path: picked.path } })).json());
+    pollImport();
+  } catch (e) {
+    button.disabled = false;
+    toast(e.message, true);
+  }
+}
+
 function engineKind() { return currentMedia() === "video" ? "video" : "image"; }
 
 // Scanned PDFs default to the paper-aware engine (keeps text under the watermark).
@@ -866,6 +940,8 @@ function wire() {
   });
   $("license-refresh").addEventListener("click", () => licenseAction("/api/license/refresh"));
   for (const id of ["set-dilate", "set-feather", "set-crf", "set-steps", "set-opencv", "set-theme"]) $(id).addEventListener("change", saveSettings);
+  $("component-import").addEventListener("click", importComponents);
+  $("component-cancel").addEventListener("click", () => api("/api/components/import/cancel", { method: "POST" }).catch((e) => toast(e.message, true)));
   $("settings-reset").addEventListener("click", () => { store("wmc-settings", DEFAULTS); try { localStorage.removeItem("wmc-theme"); } catch (e) { /* ignore */ } loadSettings(); saveSettings(); toast(t("toast.reset")); });
 
   const zone = $("drop-zone");
@@ -927,6 +1003,7 @@ function relocalize() {
   loadStatus();   // engine names come from the service in the chosen language
   refreshJobs();
   if (state.license?.edition === "commercial") loadLicense();   // its message is in the service's language
+  loadComponents();
 }
 
 $("lang-slot").replaceWith(I18N.select());
@@ -939,3 +1016,4 @@ wire();
 loadStatus();
 refreshJobs();
 loadLicense();
+loadComponents().then(() => { if (!$("component-cancel").hidden) pollImport(); });

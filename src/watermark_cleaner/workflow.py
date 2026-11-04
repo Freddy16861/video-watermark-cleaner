@@ -78,6 +78,21 @@ class EnginePool:
                 self._engines[key] = engine
         return engine
 
+    def release_all(self) -> None:
+        """Unload every engine not in use (after its files were replaced, say)."""
+        with self._guard:
+            keys = list(self._engines)
+        for k in keys:
+            lock = self.lock(k[0])
+            if lock.acquire(blocking=False):
+                try:
+                    with self._guard:
+                        old = self._engines.pop(k, None)
+                    if old is not None:
+                        old.unload()
+                finally:
+                    lock.release()
+
 
 def object_prompt(obj: dict) -> Prompt:
     prompt = obj.get("prompt") or {}

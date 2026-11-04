@@ -42,10 +42,10 @@ class ProPainterEngine(Engine):
         if reason:
             return reason
         if not (paths.PROPAINTER_CODE / "model" / "propainter.py").exists():
-            return tr("缺少 ProPainter 代码，请运行 scripts/setup_models.py propainter")
+            return tr("缺少 ProPainter 代码，请在偏好设置里导入组件包-P.zip")
         missing = [f for f in WEIGHT_FILES if not (paths.PROPAINTER_WEIGHTS / f).exists()]
         if missing:
-            return tr("缺少权重 {files}，请运行 scripts/setup_models.py propainter", files=", ".join(missing))
+            return tr("缺少 ProPainter 权重 {files}，请在偏好设置里导入组件包-P.zip", files=", ".join(missing))
         return None
 
     def load(self) -> None:

@@ -99,6 +99,31 @@ python -m venv .venv
 - 视频读写用 PyAV（`av`）。编码器自动选第一个可用的：x264 / x265（FFmpeg 带了才有，GPL）→ NVIDIA NVENC → Intel QSV → AMD AMF → Windows 自带 H.264（Media Foundation）；画质档位按 x264 的 CRF 对齐到各编码器。可用环境变量 `WMC_ENCODERS=h264_nvenc,hevc_nvenc` 指定或排序（比如模拟不带 x264 的商用版）。没有 10-bit 编码器时，10-bit 源会输出 8-bit H.264；ffmpeg 仍用于把音轨、字幕、元数据合并回成品。从 1.3 升级的，再运行一次 `pip install -r requirements.txt`。
 - 缺少某个模型时，网页上对应的选项会变灰并提示原因，其他功能照常可用。
 
+## 组件包（ProPainter / MiniMax）
+
+ProPainter、MiniMax-Remover 的许可证只允许非商业使用，所以不放进发布包，而是做成单独的组件包：
+
+```bash
+.venv\Scripts\python scripts\make_component_packs.py --bundle   # -> ..\组件包\组件包-P.zip、组件包-M.zip 和 ..\组件包.zip
+```
+
+- 每个包是不压缩的 ZIP，`manifest.json` 记录每个文件的大小和 SHA-256、许可证与来源；软件按 manifest 识别，不看文件名，改名不影响导入。MiniMax 的代码仓库没有许可证，包里只放权重，导入时按 manifest 里固定的 commit 从 GitHub 下载两个代码文件。
+- **导入**：网页「偏好设置 → 导入模型包…」弹出 Windows 选择文件对话框（单个包或合集 `组件包.zip` 都行），或命令行 `python -m watermark_cleaner.components 组件包.zip`，发布版里把文件拖到「导入组件包.bat」上。
+- 导入时先解压到 `.import-tmp`、逐个文件校验，全部通过才把整个 `third_party/…`、`models/…` 文件夹换进去；中途失败或取消，已安装的组件保持原样。离线导入 MiniMax 时权重照装，提示联网后再导入一次补上代码。导入记录在 `models/.packages.json`。
+- 商用版拒绝导入非商业许可的组件包；有去水印任务进行时也不能导入。
+
+## 打包发布（免安装版）
+
+```bash
+.venv\Scripts\python scriptsuild_release.py                        # 个人版 -> ..\发布\Fremover-<版本>-个人版.venv\Scripts\python scriptsuild_release.py --edition commercial   # 商用版（写入 _edition.py）
+.venv\Scripts\python scriptsuild_release.py --zip --force          # 覆盖旧输出并另外压缩成 .zip
+```
+
+- 用 `.venv` 运行：把当前 Python（3.12）的解释器和标准库，以及 `requirements.txt` 实际需要的依赖包（按各包的 RECORD 挑文件，不带 pytest、残留的 PyMuPDF 等）复制到 `runtime/`；不联网下载。
+- 带上 SAM 2.1、LaMa、Florence-2（Apache-2.0 / MIT 可再分发）和 PATH 上的 `ffmpeg.exe`（放在 `tools/`，附 GPL 许可证）；ProPainter / MiniMax 不打包，见上一节。
+- 发布文件夹里有「启动 Fremover.bat」「停止 Fremover.bat」（同一套隐藏后台启动 / 按进程身份停止的脚本）、「导入组件包.bat」、`使用说明.txt`、`第三方许可.txt`。打包最后会用 `runtime\python.exe` 自检：能导入程序和 torch、版本标记正确、用的是包里的 ffmpeg。
+- 个人版约 6.3 GB（未压缩），其中依赖包约 3.5 GB（大头是 PyTorch CUDA 版）、模型约 2.5 GB。
+
 ## 命令行
 
 ```bash
@@ -159,7 +184,7 @@ python -m venv .venv
 同一份代码，两种版本：
 
 - **自用版**：从源码运行（`start-server.bat`、命令行）就是自用版。**不检查授权、不联网、不显示授权状态**，和以前完全一样。
-- **商用版**：商用打包脚本在打包前写入 `src/watermark_cleaner/_edition.py`（`EDITION = "commercial"`；该文件被 `.gitignore` 忽略，不进仓库）。商用版接入 [Fredicense](https://fredicense-api.freclcly.cn)：第一次联网领取试用，输入 `FRED-…` 授权码激活，之后可离线使用到凭证的离线期限；顶栏显示剩余天数，点开可激活或重新检查。未授权时“预览”和“开始去水印”被拒绝并弹出授权窗口，上传、识别、设置照常可用。
+- **商用版**：`scripts/build_release.py --edition commercial` 在发布包里写入 `app/watermark_cleaner/_edition.py`（`EDITION = "commercial"`；源码里没有这个文件，`.gitignore` 也忽略它）。商用版接入 [Fredicense](https://fredicense-api.freclcly.cn)：第一次联网领取试用，输入 `FRED-…` 授权码激活，之后可离线使用到凭证的离线期限；顶栏显示剩余天数，点开可激活或重新检查。未授权时“预览”和“开始去水印”被拒绝并弹出授权窗口，上传、识别、设置照常可用。
 
 实现见 `licensing.py`：Fredicense TypeScript SDK 的 Python 移植（Ed25519 验签用固定公钥 `production-v1`、绑定产品 / 设备 / 版本范围、时间回退检测、服务器拒绝后离线也保持拒绝）；设备标识是 Windows MachineGuid 按 SDK 同样方式算出的哈希，授权状态用 DPAPI 加密保存在 `%LOCALAPPDATA%\Fremover\license.dat`。测试时可设 `WMC_EDITION=commercial` 打开商用行为（只能打开，不能关闭）。授权检查在 Python 里实现，能挡住普通用户，但不能防住修改程序本身的人。
 

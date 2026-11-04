@@ -27,6 +27,7 @@ from typing import Callable, Dict, Iterator, List, Optional, Tuple
 import numpy as np
 from av.video.reformatter import Interpolation
 
+from . import paths
 from .i18n import tr
 
 LOGGER = logging.getLogger(__name__)
@@ -155,7 +156,8 @@ class VideoInfo:
 
 
 def ensure_ffmpeg() -> str:
-    exe = shutil.which("ffmpeg")
+    bundled = paths.PROJECT_ROOT / "tools" / "ffmpeg.exe"   # shipped with the Windows release
+    exe = str(bundled) if bundled.is_file() else shutil.which("ffmpeg")
     if not exe:
         raise RuntimeError(tr("找不到 ffmpeg，请先安装并加入 PATH（例如 winget install Gyan.FFmpeg）。"))
     return exe

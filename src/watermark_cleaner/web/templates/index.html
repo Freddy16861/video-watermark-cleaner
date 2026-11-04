@@ -125,6 +125,19 @@
         <select id="set-steps"><option value="6" data-i18n="settings.steps.6"></option><option value="12" data-i18n="settings.steps.12"></option><option value="20" data-i18n="settings.steps.20"></option></select></div>
       <div class="setting-row"><div><span data-i18n="settings.opencv"></span><small data-i18n="settings.opencvHint"></small></div>
         <select id="set-opencv"><option value="telea">Telea</option><option value="ns">Navier-Stokes</option></select></div>
+      <div id="components-group">
+      <div class="eyebrow settings-group">COMPONENTS</div>
+      <div id="component-list" class="component-list"></div>
+      <div id="component-progress" class="component-progress" hidden>
+        <small id="component-stage"></small>
+        <div class="progress-track"><div id="component-fill" class="progress-fill"></div></div>
+      </div>
+      <div class="component-actions">
+        <button id="component-import" class="quiet-button" type="button" data-i18n="components.import">Import model package…</button>
+        <button id="component-cancel" class="text-button" type="button" data-i18n="components.cancel" hidden>Cancel import</button>
+      </div>
+      <p class="small-note" data-i18n="components.note"></p>
+      </div>
       <div class="setting-row"><div data-i18n="settings.theme"></div>
         <select id="set-theme"><option value="system" data-i18n="settings.theme.system"></option><option value="light" data-i18n="settings.theme.light"></option><option value="dark" data-i18n="settings.theme.dark"></option></select></div>
       <button id="settings-reset" class="text-button" type="button" data-i18n="settings.reset"></button>

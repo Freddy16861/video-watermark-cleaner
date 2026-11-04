@@ -26,7 +26,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from .. import __version__, licensing, paths
+from .. import __version__, components, licensing, paths
 from ..detector import detect_static_watermark
 from ..engines import DEFAULT_DOCUMENT_ENGINE, DEFAULT_ENGINE, DEFAULT_IMAGE_ENGINE, ENGINES, describe_engines
 from ..i18n import get_language, set_language, tr
@@ -249,6 +249,60 @@ async def license_refresh() -> Dict[str, Any]:
         raise HTTPException(status_code=404, detail=tr("这个版本不需要授权。"))
     result = await _in_thread(licensing.client().refresh)
     return {"edition": "commercial", **result}
+
+
+# -- component packages (导入模型包) -------------------------------------------------------
+
+IMPORT_TASK = components.ImportTask()
+
+
+class ImportRequest(BaseModel):
+    path: str = Field(..., max_length=4096)
+
+
+@app.get("/api/components")
+async def list_components() -> Dict[str, Any]:
+    # the commercial edition can't use these non-commercial components, so the page hides them
+    return {"packages": await _in_thread(components.installed), "import": IMPORT_TASK.snapshot(),
+            "importable": paths.edition() != "commercial"}
+
+
+@app.post("/api/components/pick")
+async def pick_component_file() -> Dict[str, Any]:
+    """Open Windows' file dialog on this computer and return the chosen path (None if cancelled)."""
+    try:
+        return {"path": await _in_thread(components.pick_file)}
+    except components.PackageError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/components/import")
+async def import_components(req: ImportRequest) -> Dict[str, Any]:
+    if JOBS.busy():
+        raise HTTPException(status_code=409, detail=tr("有去水印任务正在进行，等它完成后再导入组件包。"))
+    path = Path(req.path.strip().strip('"'))
+    if not path.is_file():
+        raise HTTPException(status_code=400, detail=tr("找不到文件：{path}", path=path))
+    ctx = contextvars.copy_context()   # keep the page's language for progress and errors
+
+    def run(work) -> None:
+        ENGINE_POOL.release_all()   # loaded models would keep the replaced files' old weights
+        ctx.run(work)
+    try:
+        return IMPORT_TASK.start(path, run)
+    except components.PackageError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.get("/api/components/import")
+async def import_progress() -> Dict[str, Any]:
+    return IMPORT_TASK.snapshot()
+
+
+@app.post("/api/components/import/cancel")
+async def cancel_import() -> Dict[str, Any]:
+    IMPORT_TASK.cancel()
+    return IMPORT_TASK.snapshot()
 
 
 # -- sessions ---------------------------------------------------------------------------

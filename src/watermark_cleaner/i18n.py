@@ -95,20 +95,20 @@ EN = {
     "MiniMax-Remover 扩散": "MiniMax-Remover diffusion",
     "视频扩散模型重新生成被遮挡内容，大块水印和复杂纹理效果最好；速度较慢、需要约 10GB 显存。":
         "A video diffusion model regenerates what's hidden. Best for large watermarks and complex textures. Slower, needs about 10 GB of video memory.",
-    "缺少 MiniMax-Remover 代码，请运行 scripts/setup_models.py minimax":
-        "MiniMax-Remover code is missing. Run scripts/setup_models.py minimax",
-    "缺少 MiniMax-Remover 权重，请运行 scripts/setup_models.py minimax":
-        "MiniMax-Remover weights are missing. Run scripts/setup_models.py minimax",
+    "缺少 MiniMax-Remover 代码，请联网后在偏好设置里导入组件包-M.zip":
+        "MiniMax-Remover code is missing. Go online and import 组件包-M.zip in Preferences",
+    "缺少 MiniMax-Remover 权重，请在偏好设置里导入组件包-M.zip":
+        "MiniMax-Remover weights are missing. Import 组件包-M.zip in Preferences",
     "OpenCV 快速": "OpenCV fast",
     "传统算法逐帧修补，无需显卡；纹理复杂时会糊。":
         "Classic frame-by-frame inpainting, no graphics card needed. Blurs on complex textures.",
     "ProPainter 光流传播": "ProPainter optical flow",
     "借助前后帧真实画面补洞，速度快、不闪烁；适合大多数台标和水印。":
         "Fills the hole with real pixels from nearby frames. Fast and flicker-free. Right for most logos and watermarks.",
-    "缺少 ProPainter 代码，请运行 scripts/setup_models.py propainter":
-        "ProPainter code is missing. Run scripts/setup_models.py propainter",
-    "缺少权重 {files}，请运行 scripts/setup_models.py propainter":
-        "Weights are missing: {files}. Run scripts/setup_models.py propainter",
+    "缺少 ProPainter 代码，请在偏好设置里导入组件包-P.zip":
+        "ProPainter code is missing. Import 组件包-P.zip in Preferences",
+    "缺少 ProPainter 权重 {files}，请在偏好设置里导入组件包-P.zip":
+        "ProPainter weights are missing ({files}). Import 组件包-P.zip in Preferences",
     # pipeline & io
     "遮罩为空：没有需要去除的区域。": "The mask is empty: there's nothing to remove.",
     "显存不足（处理区域 {w}x{h}，{frames} 帧）。可换用 ProPainter 引擎，或减小遮罩范围后重试。":
@@ -205,4 +205,30 @@ EN = {
     "Word 标注为水印": "marked as watermark by Word",
     "未检测到 Microsoft Word": "Microsoft Word wasn't found",
     "未安装 pywin32": "pywin32 isn't installed",
+    # component packages
+    "组件包的 manifest.json 已损坏：{error}": "The package's manifest.json is damaged: {error}",
+    "不认识这个组件包（{name}），请确认下载的是 Fremover 组件包。": "Unknown package ({name}). Make sure it's a Fremover component package.",
+    "这个组件包需要 Fremover {need} 或更新版本（当前 {have}）。": "This package needs Fremover {need} or later (you have {have}).",
+    "{name} 的许可证只允许非商业使用，商业版不能导入。": "{name} is licensed for non-commercial use only, so the commercial edition can't import it.",
+    "组件包里有不允许的路径：{path}": "The package contains a path that isn't allowed: {path}",
+    "这不是 ZIP 文件：{name}": "This isn't a ZIP file: {name}",
+    "{name} 里没有 manifest.json，也没有组件包，不是 Fremover 组件包。": "{name} has no manifest.json and no packages inside. It isn't a Fremover component package.",
+    "已取消导入。": "Import cancelled.",
+    "找不到文件：{path}": "File not found: {path}",
+    "解开合集 {name}": "Unpacking {name} from the bundle",
+    "{name} 不是组件包，已跳过。": "{name} isn't a component package. Skipped.",
+    "合集里没有可导入的组件包。": "The bundle has no package that can be imported.",
+    "校验并解压 {name}": "Checking and unpacking {name}",
+    "组件包不完整，缺少 {path}。": "The package is incomplete: {path} is missing.",
+    "{path} 校验失败，组件包可能下载不完整，请重新下载。": "{path} failed its checksum. The download may be incomplete. Download the package again.",
+    "从 GitHub 下载 {name} 代码": "Downloading {name} code from GitHub",
+    "{name} 的代码没能从 GitHub 下载（{error}）。联网后再导入一次即可。": "Couldn't download the {name} code from GitHub ({error}). Import the package again when you're online.",
+    "安装 {name}": "Installing {name}",
+    "无法替换组件文件夹（{error}）。请先停止正在进行的去水印任务再导入。": "Couldn't replace the component folders ({error}). Stop any running jobs and import again.",
+    "已经在导入组件包，请等它完成。": "A package is already being imported. Wait for it to finish.",
+    "导入失败：{error}": "Import failed: {error}",
+    "只有 Windows 版支持选择文件对话框。": "The file dialog is only available on Windows.",
+    "选择 Fremover 组件包": "Choose a Fremover component package",
+    "组件包": "Component package",
+    "有去水印任务正在进行，等它完成后再导入组件包。": "A removal job is running. Import the package once it's done.",
 }

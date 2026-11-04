@@ -49,3 +49,6 @@ videointro/
 
 # Written by the commercial build script; never committed.
 src/watermark_cleaner/_edition.py
+
+# Staging folder of component package imports
+.import-tmp/

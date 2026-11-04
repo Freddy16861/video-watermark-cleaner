@@ -43,7 +43,10 @@ class LamaEngine(Engine):
         import torch
 
         self._device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        self._model = torch.jit.load(str(paths.LAMA_WEIGHTS / WEIGHT_FILE), map_location=self._device).eval()
+        # From an open file: TorchScript's own loader can't open non-ASCII paths on Windows
+        # (an install folder like D:\发布\Fremover-个人版).
+        with open(paths.LAMA_WEIGHTS / WEIGHT_FILE, "rb") as fh:
+            self._model = torch.jit.load(fh, map_location=self._device).eval()
 
     def unload(self) -> None:
         import torch

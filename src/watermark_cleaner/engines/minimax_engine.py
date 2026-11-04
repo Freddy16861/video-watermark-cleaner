@@ -32,10 +32,10 @@ class MiniMaxEngine(Engine):
         if reason:
             return reason
         if not (paths.MINIMAX_CODE / "pipeline_minimax_remover.py").exists():
-            return tr("缺少 MiniMax-Remover 代码，请运行 scripts/setup_models.py minimax")
+            return tr("缺少 MiniMax-Remover 代码，请联网后在偏好设置里导入组件包-M.zip")
         for sub in ("vae", "transformer", "scheduler"):
             if not (paths.MINIMAX_WEIGHTS / sub).is_dir():
-                return tr("缺少 MiniMax-Remover 权重，请运行 scripts/setup_models.py minimax")
+                return tr("缺少 MiniMax-Remover 权重，请在偏好设置里导入组件包-M.zip")
         return None
 
     def load(self) -> None:
