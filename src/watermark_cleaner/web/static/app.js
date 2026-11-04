@@ -244,7 +244,6 @@ async function licenseAction(path, body) {
 let importTimer = null;
 
 function renderComponents(data) {
-  $("components-group").hidden = data.importable === false;
   const list = $("component-list");
   list.replaceChildren();
   for (const pkg of data.packages || []) {

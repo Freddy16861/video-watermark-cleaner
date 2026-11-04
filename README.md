@@ -101,22 +101,23 @@ python -m venv .venv
 
 ## 组件包（ProPainter / MiniMax）
 
-ProPainter、MiniMax-Remover 的许可证只允许非商业使用，所以不放进发布包，而是做成单独的组件包：
+ProPainter、MiniMax-Remover 体积大、许可证只允许非商业使用，所以不放进发布包，而是做成单独的组件包，个人版和商业版都可导入：
 
 ```bash
 .venv\Scripts\python scripts\make_component_packs.py --bundle   # -> ..\组件包\组件包-P.zip、组件包-M.zip 和 ..\组件包.zip
 ```
 
 - 每个包是不压缩的 ZIP，`manifest.json` 记录每个文件的大小和 SHA-256、许可证与来源；软件按 manifest 识别，不看文件名，改名不影响导入。MiniMax 的代码仓库没有许可证，包里只放权重，导入时按 manifest 里固定的 commit 从 GitHub 下载两个代码文件。
-- **导入**：网页「偏好设置 → 导入模型包…」弹出 Windows 选择文件对话框（单个包或合集 `组件包.zip` 都行），或命令行 `python -m watermark_cleaner.components 组件包.zip`，发布版里把文件拖到「导入组件包.bat」上。
+- **导入**：网页「偏好设置 → 导入模型包…」弹出 Windows 选择文件对话框（单个包或合集 `组件包.zip` 都行），或命令行 `python -m watermark_cleaner.components 组件包.zip`。
 - 导入时先解压到 `.import-tmp`、逐个文件校验，全部通过才把整个 `third_party/…`、`models/…` 文件夹换进去；中途失败或取消，已安装的组件保持原样。离线导入 MiniMax 时权重照装，提示联网后再导入一次补上代码。导入记录在 `models/.packages.json`。
-- 商用版拒绝导入非商业许可的组件包；有去水印任务进行时也不能导入。
+- 有去水印任务进行时不能导入。个人版、商业版都能导入。
 
 ## 打包发布（免安装版）
 
 ```bash
-.venv\Scripts\python scriptsuild_release.py                        # 个人版 -> ..\发布\Fremover-<版本>-个人版.venv\Scripts\python scriptsuild_release.py --edition commercial   # 商用版（写入 _edition.py）
-.venv\Scripts\python scriptsuild_release.py --zip --force          # 覆盖旧输出并另外压缩成 .zip
+.venv\Scripts\python scripts\build_release.py                        # 个人版 -> ..\发布\Fremover-<版本>-个人版\ 
+.venv\Scripts\python scripts\build_release.py --edition commercial   # 商业版（带授权码管理，写入 _edition.py）
+.venv\Scripts\python scripts\build_release.py --zip --force          # 覆盖旧输出并另外压缩成 .zip
 ```
 
 - 用 `.venv` 运行：把当前 Python（3.12）的解释器和标准库，以及 `requirements.txt` 实际需要的依赖包（按各包的 RECORD 挑文件，不带 pytest、残留的 PyMuPDF 等）复制到 `runtime/`；不联网下载。

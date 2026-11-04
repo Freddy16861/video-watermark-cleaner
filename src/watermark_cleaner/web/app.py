@@ -276,9 +276,7 @@ class ImportRequest(BaseModel):
 
 @app.get("/api/components")
 async def list_components() -> Dict[str, Any]:
-    # the commercial edition can't use these non-commercial components, so the page hides them
-    return {"packages": await _in_thread(components.installed), "import": IMPORT_TASK.snapshot(),
-            "importable": paths.edition() != "commercial"}
+    return {"packages": await _in_thread(components.installed), "import": IMPORT_TASK.snapshot()}
 
 
 @app.post("/api/components/pick")

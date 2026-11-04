@@ -140,11 +140,11 @@ def test_newer_app_required(root, tmp_path):
         components.import_packages(pkg)
 
 
-def test_commercial_edition_refuses_non_commercial_packages(root, tmp_path, monkeypatch):
+def test_commercial_edition_imports_packages_too(root, tmp_path, monkeypatch):
     monkeypatch.setenv("WMC_EDITION", "commercial")
-    with pytest.raises(components.PackageError):
-        components.import_packages(_pack(tmp_path / "p.zip", "propainter", PROPAINTER))
-    assert not (root / "models/propainter").exists()
+    result = components.import_packages(_pack(tmp_path / "p.zip", "propainter", PROPAINTER))
+    assert [i["package"] for i in result.installed] == ["propainter"]
+    assert (root / "models/propainter/ProPainter.pth").exists()
 
 
 def test_cancel_stops_before_anything_is_replaced(root, tmp_path):

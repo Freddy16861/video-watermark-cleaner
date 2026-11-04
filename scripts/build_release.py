@@ -14,8 +14,8 @@
       .local-server/  created at run time: desktop.log, the single-instance lock
 
 ProPainter and MiniMax-Remover are never bundled: their licenses allow non-commercial use
-only. Users import 组件包-P.zip / 组件包-M.zip (scripts/make_component_packs.py); the
-commercial edition refuses them.
+only. Users of either edition import 组件包-P.zip / 组件包-M.zip
+(scripts/make_component_packs.py).
 
 The runtime is copied from the Python this script runs with (run it with the project's
 .venv): the base interpreter and standard library, plus only the distributions that
@@ -200,12 +200,11 @@ def _copy_ffmpeg(dest: Path) -> str:
 
 def _write_docs(dest: Path, version: str, edition: str, ffmpeg: str) -> None:
     commercial = edition == "commercial"
-    engines = ("视频：OpenCV 快速模式。\n  ProPainter、MiniMax-Remover 的许可证只允许非商业使用，商业版不能导入。"
-               if commercial else
-               "视频：导入组件包后可用 ProPainter（标准）和 MiniMax-Remover（高质量）；未导入时只有 OpenCV 快速模式。")
-    license_part = ("授权：第一次联网时开始试用，在窗口右上角输入授权码激活。之后可离线使用。\n"
+    engines = "视频：导入组件包后可用 ProPainter（标准）和 MiniMax-Remover（高质量）；未导入时只有 OpenCV 快速模式。"
+    license_part = ("授权：需要授权码。打开后点窗口右上角的授权状态，输入授权码激活（需联网）；\n"
+                    "  激活后可离线使用一段时间，联网时自动校验。后台开放试用时，第一次联网打开会先自动试用。\n"
                     if commercial else "")
-    packs = ("" if commercial else """
+    packs = ("""
 导入组件包（ProPainter / MiniMax 视频引擎）
   1. 下载 组件包.zip（或单独的 组件包-P.zip、组件包-M.zip），不用解压。
   2. 在 Fremover 窗口右上角「偏好设置」→「导入模型包…」，选中下载的文件。
@@ -231,7 +230,7 @@ def _write_docs(dest: Path, version: str, edition: str, ffmpeg: str) -> None:
   没有显卡时仍可处理 PDF / Word 里的水印对象，视频可用 OpenCV 快速模式。
   不要把文件夹放在带有特殊权限的位置（如 C:\\Program Files），放在 D:\\Fremover 这类目录即可。
 """
-    text = text.replace("{vram}", "" if commercial else "，MiniMax 约需 10 GB 显存")
+    text = text.replace("{vram}", "，MiniMax 约需 10 GB 显存")
     (dest / "使用说明.txt").write_text(text, encoding="utf-8-sig")
     third = """本软件附带的第三方组件
   Python             PSF License                 runtime/LICENSE.txt

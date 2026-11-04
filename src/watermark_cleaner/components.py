@@ -119,8 +119,6 @@ def _check_manifest(manifest: dict) -> str:
     need = manifest.get("min_app_version")
     if need and _version_tuple(need) > _version_tuple(__version__):
         raise PackageError(tr("这个组件包需要 Fremover {need} 或更新版本（当前 {have}）。", need=need, have=__version__))
-    if paths.edition() == "commercial" and not (manifest.get("license") or {}).get("commercial", False):
-        raise PackageError(tr("{name} 的许可证只允许非商业使用，商业版不能导入。", name=KNOWN[key]["name"]))
     allowed = KNOWN[key]["dirs"]
     for entry in manifest.get("files", []):
         rel = PurePosixPath(entry["path"])

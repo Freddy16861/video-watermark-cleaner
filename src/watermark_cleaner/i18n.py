@@ -212,7 +212,6 @@ EN = {
     "组件包的 manifest.json 已损坏：{error}": "The package's manifest.json is damaged: {error}",
     "不认识这个组件包（{name}），请确认下载的是 Fremover 组件包。": "Unknown package ({name}). Make sure it's a Fremover component package.",
     "这个组件包需要 Fremover {need} 或更新版本（当前 {have}）。": "This package needs Fremover {need} or later (you have {have}).",
-    "{name} 的许可证只允许非商业使用，商业版不能导入。": "{name} is licensed for non-commercial use only, so the commercial edition can't import it.",
     "组件包里有不允许的路径：{path}": "The package contains a path that isn't allowed: {path}",
     "这不是 ZIP 文件：{name}": "This isn't a ZIP file: {name}",
     "{name} 里没有 manifest.json，也没有组件包，不是 Fremover 组件包。": "{name} has no manifest.json and no packages inside. It isn't a Fremover component package.",
