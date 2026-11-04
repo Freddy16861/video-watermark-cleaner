@@ -205,6 +205,9 @@ EN = {
     "Word 标注为水印": "marked as watermark by Word",
     "未检测到 Microsoft Word": "Microsoft Word wasn't found",
     "未安装 pywin32": "pywin32 isn't installed",
+    # desktop window
+    "还有去水印任务没完成，关闭窗口会中止它们。确定关闭吗？":
+        "Some removal jobs haven't finished. Closing the window stops them. Close anyway?",
     # component packages
     "组件包的 manifest.json 已损坏：{error}": "The package's manifest.json is damaged: {error}",
     "不认识这个组件包（{name}），请确认下载的是 Fremover 组件包。": "Unknown package ({name}). Make sure it's a Fremover component package.",

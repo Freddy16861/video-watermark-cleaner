@@ -28,3 +28,5 @@ pywin32==312; sys_platform == "win32"
 # License checks of the commercial edition (Fredicense); unused when running from source.
 cryptography==50.0.2
 node-semver==0.9.1
+# Desktop window of the release (Fremover.exe): WebView2 through pywebview.
+pywebview==6.2.1; sys_platform == "win32"

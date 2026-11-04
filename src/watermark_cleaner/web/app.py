@@ -251,6 +251,20 @@ async def license_refresh() -> Dict[str, Any]:
     return {"edition": "commercial", **result}
 
 
+# -- desktop window -------------------------------------------------------------------------
+
+DESKTOP_SHOW = None   # set by desktop.py: brings its window to the front
+
+
+@app.post("/api/desktop/show")
+async def desktop_show() -> Dict[str, Any]:
+    """A second start of Fremover.exe asks the running copy to show its window."""
+    if DESKTOP_SHOW is None:
+        raise HTTPException(status_code=404, detail="not running as a desktop app")
+    DESKTOP_SHOW()
+    return {"ok": True}
+
+
 # -- component packages (导入模型包) -------------------------------------------------------
 
 IMPORT_TASK = components.ImportTask()

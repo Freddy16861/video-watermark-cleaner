@@ -121,7 +121,9 @@ ProPainter、MiniMax-Remover 的许可证只允许非商业使用，所以不放
 
 - 用 `.venv` 运行：把当前 Python（3.12）的解释器和标准库，以及 `requirements.txt` 实际需要的依赖包（按各包的 RECORD 挑文件，不带 pytest、残留的 PyMuPDF 等）复制到 `runtime/`；不联网下载。
 - 带上 SAM 2.1、LaMa、Florence-2（Apache-2.0 / MIT 可再分发）和 PATH 上的 `ffmpeg.exe`（放在 `tools/`，附 GPL 许可证）；ProPainter / MiniMax 不打包，见上一节。
-- 发布文件夹里有「启动 Fremover.bat」「停止 Fremover.bat」（同一套隐藏后台启动 / 按进程身份停止的脚本）、「导入组件包.bat」、`使用说明.txt`、`第三方许可.txt`。打包最后会用 `runtime\python.exe` 自检：能导入程序和 torch、版本标记正确、用的是包里的 ffmpeg。
+- 发布文件夹根目录是 **`Fremover.exe`**：双击打开 Fremover 窗口（Windows 自带的 WebView2 显示界面，没有浏览器地址栏），关闭窗口即退出、后台服务一起结束；已打开时再双击会切回原窗口。`Fremover.exe` 是 `scripts/assets/launcher.cs` 用 Windows 自带的 C# 编译器现编的小程序，只负责启动 `runtime\pythonw.exe -m watermark_cleaner.desktop`。日志在发布文件夹的 `.local-server\desktop.log`。
+- 打包最后会用 `runtime\python.exe` 自检：能导入程序、窗口组件和 torch，版本标记正确，用的是包里的 ffmpeg。
+- 从源码也能用窗口方式运行：`.venv\Scripts\pythonw -m watermark_cleaner.desktop`（`start-server.bat` 仍是浏览器方式，开发时用）。
 - 个人版约 6.3 GB（未压缩），其中依赖包约 3.5 GB（大头是 PyTorch CUDA 版）、模型约 2.5 GB。
 
 ## 命令行

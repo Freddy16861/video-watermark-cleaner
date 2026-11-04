@@ -1,8 +1,9 @@
 """Build the Windows release of Fremover: a portable folder that runs without installing Python.
 
     Fremover-<version>-个人版/
-      启动 Fremover.bat / 停止 Fremover.bat   start the local service hidden and open the page; stop it
-      导入组件包.bat                            drop 组件包*.zip on it (same as Preferences → Import)
+      Fremover.exe    double-click: the app opens in its own window (WebView2); closing it stops
+                      everything. A small C# launcher compiled here with Windows' own csc.exe
+      fremover.ico    the window / taskbar icon
       使用说明.txt, 第三方许可.txt
       runtime/        Python (same version as the build venv) with exactly the packages requirements.txt needs
       app/            the watermark_cleaner package (+ _edition.py written here)
@@ -10,7 +11,7 @@
       tools/          ffmpeg.exe (from PATH; merges audio / subtitles back) and its license
       third_party/    empty; ProPainter and MiniMax come as component packages (non-commercial)
       output/         finished files
-      .project-launcher/
+      .local-server/  created at run time: desktop.log, the single-instance lock
 
 ProPainter and MiniMax-Remover are never bundled: their licenses allow non-commercial use
 only. Users import 组件包-P.zip / 组件包-M.zip (scripts/make_component_packs.py); the
@@ -156,63 +157,29 @@ def _copy_models(dest: Path) -> None:
         shutil.copytree(src, dest / name, ignore=shutil.ignore_patterns(*JUNK))
 
 
-BAT = """@echo off
-chcp 65001 >nul
-setlocal
-cd /d "%~dp0"
-powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0.project-launcher\\server.ps1" -Action {action}
-if errorlevel 1 (
-  echo.
-  echo {fail}
-  if /i not "%PROJECT_LAUNCHER_NONINTERACTIVE%"=="1" pause
-  exit /b 1
-)
-exit /b 0
-"""
-
-IMPORT_BAT = """@echo off
-chcp 65001 >nul
-setlocal
-cd /d "%~dp0"
-if "%~1"=="" (
-  echo 把 组件包-P.zip、组件包-M.zip 或 组件包.zip 拖到这个文件上即可导入。
-  echo 也可以在网页的「偏好设置」里点「导入模型包」。
-  pause
-  exit /b 0
-)
-set PYTHONUTF8=1
-set "PYTHONPATH=%~dp0app"
-"%~dp0runtime\\python.exe" -s -m watermark_cleaner.components %*
-echo.
-pause
-"""
+CSC = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Microsoft.NET" / "Framework64" / "v4.0.30319" / "csc.exe"
 
 
-def _write_launcher(dest: Path) -> None:
-    launcher = dest / ".project-launcher"
-    launcher.mkdir()
-    shutil.copy2(ROOT / ".project-launcher" / "server.ps1", launcher / "server.ps1")
-    config = {
-        "name": "fremover",
-        "frontendUrl": f"http://127.0.0.1:{PORT}/",
-        "requiredFiles": ["runtime/python.exe", "app/watermark_cleaner/web/app.py"],
-        "services": [{
-            "id": "web",
-            "command": "{root}/runtime/python.exe",
-            "arguments": ["-s", "-m", "uvicorn", "watermark_cleaner.web.app:app", "--host", "127.0.0.1",
-                          "--port", str(PORT), "--app-dir", "{root}/app"],
-            "port": PORT,
-            "url": f"http://127.0.0.1:{PORT}/",
-            "marker": "Fremover",
-            "environment": {"PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8", "PYTHONNOUSERSITE": "1"},
-        }],
-    }
-    (launcher / "config.json").write_text(json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8")
-    (dest / "启动 Fremover.bat").write_text(
-        BAT.format(action="Start", fail="启动失败，日志在 .local-server 文件夹。"), encoding="utf-8")
-    (dest / "停止 Fremover.bat").write_text(
-        BAT.format(action="Stop", fail="停止失败，请查看上面的提示。"), encoding="utf-8")
-    (dest / "导入组件包.bat").write_text(IMPORT_BAT, encoding="utf-8")
+def _write_launcher(dest: Path, version: str) -> None:
+    """Fremover.exe (a small C# program that starts runtime/pythonw.exe -m watermark_cleaner.desktop)
+    and the window icon."""
+    assets = ROOT / "scripts" / "assets"
+    icon = assets / "fremover.ico"
+    shutil.copy2(icon, dest / "fremover.ico")
+    if not CSC.is_file():
+        raise SystemExit(f"找不到 C# 编译器 {CSC}（Windows 自带的 .NET Framework 4）")
+    numeric = ".".join((re.findall(r"\d+", version) + ["0", "0", "0"])[:3])
+    source = dest / "launcher.cs"
+    source.write_text((assets / "launcher.cs").read_text(encoding="utf-8").replace("@VERSION@", numeric),
+                      encoding="utf-8")
+    try:
+        done = subprocess.run([str(CSC), "/nologo", "/target:winexe", "/optimize+", "/codepage:65001",
+                               f"/win32icon:{icon}", f"/out:{dest / 'Fremover.exe'}", "/r:System.Windows.Forms.dll",
+                               str(source)], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    finally:
+        source.unlink(missing_ok=True)
+    if done.returncode != 0:
+        raise SystemExit(f"编译 Fremover.exe 失败：\n{done.stdout}\n{done.stderr}")
 
 
 def _copy_ffmpeg(dest: Path) -> str:
@@ -236,22 +203,22 @@ def _write_docs(dest: Path, version: str, edition: str, ffmpeg: str) -> None:
     engines = ("视频：OpenCV 快速模式。\n  ProPainter、MiniMax-Remover 的许可证只允许非商业使用，商业版不能导入。"
                if commercial else
                "视频：导入组件包后可用 ProPainter（标准）和 MiniMax-Remover（高质量）；未导入时只有 OpenCV 快速模式。")
-    license_part = ("授权：第一次联网时开始试用，在网页右上角输入授权码激活。之后可离线使用。\n"
+    license_part = ("授权：第一次联网时开始试用，在窗口右上角输入授权码激活。之后可离线使用。\n"
                     if commercial else "")
     packs = ("" if commercial else """
 导入组件包（ProPainter / MiniMax 视频引擎）
   1. 下载 组件包.zip（或单独的 组件包-P.zip、组件包-M.zip），不用解压。
-  2. 打开网页 →「偏好设置」→「导入模型包…」，选中下载的文件；
-     或者把文件拖到「导入组件包.bat」上。
+  2. 在 Fremover 窗口右上角「偏好设置」→「导入模型包…」，选中下载的文件。
   3. 导入时会逐个文件校验，通过后才替换；MiniMax 还会从 GitHub 下载两个代码文件（需联网）。
   组件包仅限非商业用途。
 """)
     text = f"""Fremover {version} {EDITION_NAMES[edition]}：视频、图片、PDF、Word 去水印（全部在本机处理）
 
 使用
-  双击「启动 Fremover.bat」：后台启动本地服务并打开网页 http://127.0.0.1:{PORT}/
-  双击「停止 Fremover.bat」：结束服务。重复启动会直接打开已运行的页面。
-  成品保存在 output 文件夹。启动失败时，日志在 .local-server 文件夹。
+  解压后双击 Fremover.exe，打开 Fremover 窗口；关闭窗口即退出。不需要安装。
+  已经打开时再双击，会切换到原来的窗口。
+  成品保存在 output 文件夹。启动失败时，日志在 .local-server\\desktop.log。
+  可以右键 Fremover.exe →「发送到 → 桌面快捷方式」。
 {license_part}
 功能
   图片 / PDF 扫描页：LaMa 修补，Florence-2 自动找水印，SAM 2.1 框选。
@@ -259,7 +226,8 @@ def _write_docs(dest: Path, version: str, edition: str, ffmpeg: str) -> None:
   {engines}
 {packs}
 系统要求
-  Windows 10 / 11 64 位。AI 引擎需要 NVIDIA 显卡（驱动支持 CUDA 13）{{vram}}。
+  Windows 10 / 11 64 位（自带 WebView2；极少数精简版 Windows 需要另装 Microsoft Edge WebView2 运行时）。
+  AI 引擎需要 NVIDIA 显卡（驱动支持 CUDA 13）{{vram}}。
   没有显卡时仍可处理 PDF / Word 里的水印对象，视频可用 OpenCV 快速模式。
   不要把文件夹放在带有特殊权限的位置（如 C:\\Program Files），放在 D:\\Fremover 这类目录即可。
 """
@@ -270,6 +238,7 @@ def _write_docs(dest: Path, version: str, edition: str, ffmpeg: str) -> None:
   SAM 2.1            Apache-2.0                  https://github.com/facebookresearch/sam2
   Big-LaMa           Apache-2.0                  https://github.com/advimman/lama
   Florence-2-large   MIT                         https://huggingface.co/microsoft/Florence-2-large
+  pywebview          BSD-3-Clause                窗口；用 Windows 自带的 Microsoft Edge WebView2 显示界面
   FFmpeg             GPL-3.0（tools/ffmpeg-LICENSE.txt）  {ffmpeg}
                      作为独立程序调用，未修改；源代码见 https://ffmpeg.org 与 https://www.gyan.dev/ffmpeg/builds/
   PyTorch 等 Python 库的许可证见 runtime/Lib/site-packages/*.dist-info。
@@ -281,7 +250,7 @@ def _write_docs(dest: Path, version: str, edition: str, ffmpeg: str) -> None:
 
 def _check(dest: Path, edition: str) -> None:
     code = ("import sys; sys.path.insert(0, r'%s');"
-            "import watermark_cleaner.web.app as a, watermark_cleaner.paths as p, torch;"
+            "import watermark_cleaner.web.app as a, watermark_cleaner.paths as p, watermark_cleaner.desktop, torch, webview;"
             "assert p.edition() == %r, p.edition();"
             "assert str(p.PROJECT_ROOT) == r'%s', p.PROJECT_ROOT;"
             "import watermark_cleaner.video_io as v; assert v.ensure_ffmpeg().startswith(str(p.PROJECT_ROOT)), v.ensure_ffmpeg();"
@@ -348,8 +317,8 @@ def main() -> None:
     print(f"  {ffmpeg}")
     (dest / "third_party").mkdir()
     (dest / "output").mkdir()
-    print("[4/6] 启动 / 停止 / 导入入口与说明")
-    _write_launcher(dest)
+    print("[4/6] Fremover.exe 与说明")
+    _write_launcher(dest, version)
     _write_docs(dest, version, args.edition, ffmpeg)
     print("[5/6] 自检")
     _check(dest, args.edition)
