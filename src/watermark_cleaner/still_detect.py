@@ -349,14 +349,52 @@ def page_consistency(pages: Sequence[np.ndarray], nbox: Box) -> Tuple[float, boo
     return share, dark
 
 
+REPEAT_WIDTH = 1024   # pages are compared at this width when looking for repeated pixels
+
+
+def repeated_boxes(pages: Sequence[np.ndarray], min_share: float = 0.8) -> List[Box]:
+    """Boxes (normalised 0-1) around marks drawn with identical pixels on almost every page.
+
+    Florence-2 sees a page shrunk to 768 pixels, where a small, light watermark on a big
+    page is a faint smudge it does not propose. Comparing the pages themselves needs no
+    model: what is printed the same on every page and isn't paper is a candidate. Pages of
+    another shape than the first (landscape, a fold-out) are left out of the comparison.
+    """
+    if len(pages) < 3:
+        return []
+    h0, w0 = pages[0].shape[:2]
+    width = min(REPEAT_WIDTH, w0)
+    size = (width, max(1, round(h0 * width / w0)))
+    same = [p for p in pages if abs(p.shape[1] / p.shape[0] - w0 / h0) <= 0.03 * (w0 / h0)]
+    if len(same) < 3:
+        return []
+    lab = np.stack([cv2.cvtColor(cv2.resize(p, size, interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2LAB)
+                    for p in same]).astype(np.float32)
+    median = np.median(lab, axis=0)
+    stable = (np.abs(lab - median).max(axis=-1) < 10).mean(axis=0) >= min_share
+    reach = max(3, width // 45) | 1
+    paper = cv2.dilate(median[..., 0], np.ones((reach, reach), np.uint8))   # local paper brightness
+    marks = ((paper - median[..., 0]) > 6) & stable
+    mask = cv2.morphologyEx(marks.astype(np.uint8) * 255, cv2.MORPH_CLOSE,
+                            np.ones((max(3, width // 40),) * 2, np.uint8))
+    count, _labels, stats, _ = cv2.connectedComponentsWithStats(mask)
+    area = size[0] * size[1]
+    boxes = []
+    for x, y, w, h, n in stats[1:]:
+        if n < 3e-4 * area or w * h > 0.3 * area:
+            continue
+        boxes.append((x / size[0], y / size[1], (x + w) / size[0], (y + h) / size[1]))
+    return boxes
+
+
 def find_in_pages(pages: Sequence[np.ndarray], probe: int = 3) -> List[Tuple[int, Finding]]:
     """Watermarks on scanned pages: (page index the finding was made on, finding).
 
-    Proposals from the first `probe` pages are kept when they repeat pixel-for-pixel on
-    most pages; black repeated text is only offered unconfirmed (it may be a header of a
-    page that was rasterised without scanning jitter). With fewer than three pages there
-    is nothing to compare: corner findings are offered, all unconfirmed (OCR alone would
-    confirm any body text).
+    Proposals from the first `probe` pages, and marks found repeated pixel-for-pixel on the
+    pages themselves, are kept when they repeat on most pages; black repeated text is only
+    offered unconfirmed (it may be a header of a page that was rasterised without scanning
+    jitter). With fewer than three pages there is nothing to compare: corner findings are
+    offered, all unconfirmed (OCR alone would confirm any body text).
     """
     detector = FlorenceDetector.shared()
     out: List[Tuple[int, Finding]] = []
@@ -381,6 +419,13 @@ def find_in_pages(pages: Sequence[np.ndarray], probe: int = 3) -> List[Tuple[int
                 if share >= 0.25:
                     seen.append(nbox)
                     out.append((index, Finding(box, "repeated", not dark)))
+        for nbox in repeated_boxes(pages):
+            if any(_overlap(nbox, s) > 0.5 for s in seen):
+                continue
+            share, dark = page_consistency(pages, nbox)
+            if share >= 0.25:
+                seen.append(nbox)
+                out.append((0, Finding(_scale_box(nbox, pages[0].shape), "repeated", not dark)))
     for index, f in out:
         page = pages[index]
         f.mask = (_polygons_mask(page.shape, f.regions, max(2, min(page.shape[:2]) // 200)) if f.kind == "tiled"
