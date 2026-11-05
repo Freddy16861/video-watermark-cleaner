@@ -387,6 +387,50 @@ def repeated_boxes(pages: Sequence[np.ndarray], min_share: float = 0.8) -> List[
     return boxes
 
 
+def grow_box(pages: Sequence[np.ndarray], nbox: Box) -> Tuple[int, Box]:
+    """(page, normalised box) for the whole watermark that `nbox` is a confirmed part of.
+
+    Where a watermark crosses text or a shaded panel on some pages, those pixels don't
+    repeat and only part of it (e.g. the first two characters) is found. The rest has the
+    same colour: on the page where the surroundings are plainest paper, marks of that
+    colour joined to the part found, within three times its size, are added.
+    """
+    h0, w0 = pages[0].shape[:2]
+    width = min(REPEAT_WIDTH, w0)
+    size = (width, max(1, round(h0 * width / w0)))
+    same = [i for i, p in enumerate(pages) if abs(p.shape[1] / p.shape[0] - w0 / h0) <= 0.03 * (w0 / h0)]
+    lab = {i: cv2.cvtColor(cv2.resize(pages[i], size, interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2LAB).astype(np.float32)
+           for i in same}
+    x0, y0, x1, y1 = (int(round(v * s)) for v, s in zip(nbox, (size[0], size[1], size[0], size[1])))
+    bw, bh = max(1, x1 - x0), max(1, y1 - y0)
+    wx0, wy0, wx1, wy1 = max(0, x0 - 3 * bw), max(0, y0 - 3 * bh), min(size[0], x1 + 3 * bw), min(size[1], y1 + 3 * bh)
+    paper = float(np.percentile(np.median(np.stack(list(lab.values())), axis=0)[..., 0], 90))
+    best = min(same, key=lambda i: float(np.mean(np.abs(lab[i][wy0:wy1, wx0:wx1, 0] - paper) > 25)))
+    page = lab[best]
+    seed = page[y0:y1, x0:x1]
+    ink = (paper - seed[..., 0]) > 6
+    if ink.sum() < 10:
+        return best, nbox
+    colour = np.median(seed[ink], axis=0)
+    like = (np.abs(page - colour).max(axis=-1) < 12) & ((paper - page[..., 0]) > 6)
+    window = np.zeros(like.shape, bool)
+    window[wy0:wy1, wx0:wx1] = True
+    k = max(3, width // 60)
+    joined = cv2.morphologyEx((like & window).astype(np.uint8) * 255, cv2.MORPH_CLOSE, np.ones((k, k), np.uint8))
+    _count, labels = cv2.connectedComponents(joined)
+    grown = np.zeros(joined.shape, bool)
+    grown[y0:y1, x0:x1] = True
+    while True:
+        reach = cv2.dilate(grown.astype(np.uint8), np.ones((k, k), np.uint8)) > 0
+        new = [c for c in np.unique(labels[reach & (joined > 0)]) if c and not grown[labels == c].all()]
+        if not new:
+            break
+        for c in new:
+            grown |= labels == c
+    ys, xs = np.nonzero(grown)
+    return best, (xs.min() / size[0], ys.min() / size[1], (xs.max() + 1) / size[0], (ys.max() + 1) / size[1])
+
+
 def find_in_pages(pages: Sequence[np.ndarray], probe: int = 3) -> List[Tuple[int, Finding]]:
     """Watermarks on scanned pages: (page index the finding was made on, finding).
 
@@ -423,9 +467,15 @@ def find_in_pages(pages: Sequence[np.ndarray], probe: int = 3) -> List[Tuple[int
             if any(_overlap(nbox, s) > 0.5 for s in seen):
                 continue
             share, dark = page_consistency(pages, nbox)
-            if share >= 0.25:
-                seen.append(nbox)
-                out.append((0, Finding(_scale_box(nbox, pages[0].shape), "repeated", not dark)))
+            if share < 0.25:
+                continue
+            index = 0
+            if not dark:   # a watermark: add the parts that cross other content on some pages
+                index, nbox = grow_box(pages, nbox)
+                if any(_overlap(nbox, s) > 0.5 for s in seen):
+                    continue
+            seen.append(nbox)
+            out.append((index, Finding(_scale_box(nbox, pages[index].shape), "repeated", not dark)))
     for index, f in out:
         page = pages[index]
         f.mask = (_polygons_mask(page.shape, f.regions, max(2, min(page.shape[:2]) // 200)) if f.kind == "tiled"
