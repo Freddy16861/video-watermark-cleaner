@@ -12,7 +12,7 @@ class OpenCVEngine(Engine):
 
     name = "opencv"
     label = "OpenCV 快速"
-    description = "传统算法逐帧修补，无需显卡；纹理复杂时会糊。"
+    description = "传统算法，不用显卡，几秒出结果。适合小水印、背景是纯色或平滑渐变的情况（黑边上的字、天空、墙面）；背景复杂会留下一块模糊的涂抹痕迹。"
     media = ("video", "image")
     spec = EngineSpec(chunk_frames=64, overlap_frames=0, align=1, max_area=10**9, min_side=0)
 

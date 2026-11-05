@@ -86,25 +86,25 @@ EN = {
     "未安装 PyTorch": "PyTorch isn't installed",
     "未检测到可用的 NVIDIA 显卡（CUDA）": "No usable NVIDIA graphics card (CUDA) found",
     "文档净化": "Document cleanup",
-    "适合扫描的文件、合同：把水印变回纸色，压在水印下的文字原样保留；不适合照片。":
-        "For scanned files and contracts: turns the watermark back into paper color and keeps the text under it. Not for photos.",
+    "把水印变回纸色，压在水印下的文字原样保留。适合扫描件、合同、书页这类白底黑字的文档；不适合照片和彩色画面。":
+        "Turns the watermark back into paper colour and keeps the text under it. Right for scans, contracts and book pages (dark text on light paper). Not for photos or colourful pictures.",
     "LaMa 图片修复": "LaMa image repair",
-    "专为单张图片训练的修复模型，大块水印也能补出自然的纹理；有显卡更快，没有也能用。":
-        "An inpainting model trained for single images. Fills even large watermarks with natural texture. Faster with a graphics card, works without one.",
+    "专为单张图片训练的 AI 修复模型。适合照片、截图、插图上的水印，大块也能补出自然纹理；压在文字上的水印会把文字一起改掉，扫描件请用文档净化。有显卡更快，没有也能用。":
+        "An AI repair model trained for single images. Right for watermarks on photos, screenshots and illustrations; fills even large areas with natural texture. It repaints text under the watermark too, so use Document cleanup for scans. Faster with a graphics card, works without one.",
     "缺少 LaMa 权重，请运行 scripts/setup_models.py lama": "LaMa weights are missing. Run scripts/setup_models.py lama",
     "MiniMax-Remover 扩散": "MiniMax-Remover diffusion",
-    "视频扩散模型重新生成被遮挡内容，大块水印和复杂纹理效果最好；速度较慢、需要约 10GB 显存。":
-        "A video diffusion model regenerates what's hidden. Best for large watermarks and complex textures. Slower, needs about 10 GB of video memory.",
+    "视频生成模型把水印下面的内容重新画出来。适合大水印、复杂纹理（树叶、水面、衣服）和固定机位；最慢，需要约 10 GB 显存，画出的是合理的内容，细小文字和精确图案可能不准。":
+        "A video generation model redraws what the watermark hides. Right for large watermarks, busy textures (leaves, water, clothing) and fixed shots. Slowest, needs about 10 GB of video memory; it paints plausible content, so fine text or exact patterns may come out wrong.",
     "缺少 MiniMax-Remover 代码，请联网后在偏好设置里导入组件包-M.zip":
         "MiniMax-Remover code is missing. Go online and import 组件包-M.zip in Preferences",
     "缺少 MiniMax-Remover 权重，请在偏好设置里导入组件包-M.zip":
         "MiniMax-Remover weights are missing. Import 组件包-M.zip in Preferences",
     "OpenCV 快速": "OpenCV fast",
-    "传统算法逐帧修补，无需显卡；纹理复杂时会糊。":
-        "Classic frame-by-frame inpainting, no graphics card needed. Blurs on complex textures.",
+    "传统算法，不用显卡，几秒出结果。适合小水印、背景是纯色或平滑渐变的情况（黑边上的字、天空、墙面）；背景复杂会留下一块模糊的涂抹痕迹。":
+        "Classic algorithm: no graphics card, done in seconds. Right for small watermarks on plain or smooth backgrounds (text on black bars, sky, walls). On busy backgrounds it leaves a blurry smudge.",
     "ProPainter 光流传播": "ProPainter optical flow",
-    "借助前后帧真实画面补洞，速度快、不闪烁；适合大多数台标和水印。":
-        "Fills the hole with real pixels from nearby frames. Fast and flicker-free. Right for most logos and watermarks.",
+    "从前后帧借真实画面补上水印处，不闪烁。适合大多数视频，尤其镜头或画面在动、水印后面的东西在别的帧里露出来过的情况；固定机位又遇上大水印时可能发糊。":
+        "Fills the watermark with real pixels borrowed from nearby frames, no flicker. Right for most videos, especially when the camera or scene moves so what's behind the watermark shows in other frames. A large watermark on a fixed shot may come out soft.",
     "缺少 ProPainter 代码，请在偏好设置里导入组件包-P.zip":
         "ProPainter code is missing. Import 组件包-P.zip in Preferences",
     "缺少 ProPainter 权重 {files}，请在偏好设置里导入组件包-P.zip":

@@ -13,7 +13,7 @@ from .opencv_engine import OpenCVEngine
 from .propainter_engine import ProPainterEngine
 
 ENGINES: Dict[str, Type[Engine]] = {
-    cls.name: cls for cls in (ProPainterEngine, MiniMaxEngine, LamaEngine, DocumentEngine, OpenCVEngine)
+    cls.name: cls for cls in (OpenCVEngine, ProPainterEngine, MiniMaxEngine, LamaEngine, DocumentEngine)  # fast to best: the order shown
 }
 DEFAULT_ENGINE = "propainter"
 DEFAULT_IMAGE_ENGINE = "lama"

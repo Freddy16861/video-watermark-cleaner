@@ -19,7 +19,7 @@ WEIGHT_FILE = "big-lama.pt"
 class LamaEngine(Engine):
     name = "lama"
     label = "LaMa 图片修复"
-    description = "专为单张图片训练的修复模型，大块水印也能补出自然的纹理；有显卡更快，没有也能用。"
+    description = "专为单张图片训练的 AI 修复模型。适合照片、截图、插图上的水印，大块也能补出自然纹理；压在文字上的水印会把文字一起改掉，扫描件请用文档净化。有显卡更快，没有也能用。"
     media = ("image",)
     spec = EngineSpec(chunk_frames=1, overlap_frames=0, align=8, max_area=1600 * 1600, min_side=256)
 

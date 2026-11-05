@@ -16,7 +16,7 @@ from .base import Engine, EngineSpec, cuda_unavailable_reason
 class MiniMaxEngine(Engine):
     name = "minimax"
     label = "MiniMax-Remover 扩散"
-    description = "视频扩散模型重新生成被遮挡内容，大块水印和复杂纹理效果最好；速度较慢、需要约 10GB 显存。"
+    description = "视频生成模型把水印下面的内容重新画出来。适合大水印、复杂纹理（树叶、水面、衣服）和固定机位；最慢，需要约 10 GB 显存，画出的是合理的内容，细小文字和精确图案可能不准。"
     # 4k+1 frames per window (Wan VAE compresses time by 4).
     spec = EngineSpec(chunk_frames=49, overlap_frames=8, align=16, max_area=480 * 832, min_side=320)
 

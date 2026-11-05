@@ -24,7 +24,7 @@ def _get_ref_index(neighbor_ids, length, ref_stride):
 class ProPainterEngine(Engine):
     name = "propainter"
     label = "ProPainter 光流传播"
-    description = "借助前后帧真实画面补洞，速度快、不闪烁；适合大多数台标和水印。"
+    description = "从前后帧借真实画面补上水印处，不闪烁。适合大多数视频，尤其镜头或画面在动、水印后面的东西在别的帧里露出来过的情况；固定机位又遇上大水印时可能发糊。"
     spec = EngineSpec(chunk_frames=80, overlap_frames=10, align=8, max_area=640 * 480, min_side=192)
 
     def __init__(self, raft_iter: int = 20, neighbor_length: int = 10, ref_stride: int = 10,
