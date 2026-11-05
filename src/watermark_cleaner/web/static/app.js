@@ -548,7 +548,8 @@ function invalidatePreview() {
 }
 
 function stageWidth() {
-  return Math.min(1600, Math.round(($("stage").clientWidth || 900) * (window.devicePixelRatio || 1)));
+  // The stage shrinks to the picture, so size the request by the space it may fill.
+  return Math.min(1600, Math.round(($("stage").parentElement.clientWidth || 900) * (window.devicePixelRatio || 1)));
 }
 
 let stageRequest = 0;

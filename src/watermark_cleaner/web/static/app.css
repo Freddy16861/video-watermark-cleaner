@@ -76,8 +76,10 @@ h1{font-size:46px;line-height:1.3;letter-spacing:-1.5px;margin:16px 0;font-weigh
 .result-meta>:first-child{color:var(--accent);font-weight:600}
 .editor-title{font-size:18px;line-height:1.5;margin:4px 0 16px;overflow-wrap:anywhere}
 .stage-tools{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}
-.stage{position:relative;border-radius:12px;overflow:hidden;background:var(--input);border:1px solid var(--line);line-height:0;min-height:120px;user-select:none;touch-action:none}
-.stage img{width:100%;height:auto;display:block}
+.stage{position:relative;border-radius:12px;overflow:hidden;background:var(--input);border:1px solid var(--line);line-height:0;min-height:120px;user-select:none;touch-action:none;
+       width:fit-content;max-width:100%;margin-inline:auto}
+/* Tall (portrait) videos and pages stop at about 60% of the window, so the watermark list stays in view. */
+.stage img{width:auto;height:auto;max-width:100%;max-height:min(60vh,720px);display:block}
 .stage canvas{position:absolute;inset:0;width:100%;height:100%;cursor:crosshair}
 .stage-busy{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:10px;background:color-mix(in srgb,var(--surface) 72%,transparent);line-height:1.6;font-size:13px;color:var(--text)}
 .spinner{width:16px;height:16px;border-radius:50%;border:2px solid var(--line);border-top-color:var(--accent);animation:spin .8s linear infinite}
