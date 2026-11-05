@@ -301,10 +301,17 @@ def find_on_video(session: SessionData, cancelled: Optional[Callable[[], bool]] 
 
     info = probe(session.video_path)
     fps = info.fps or 25.0
+    findings = list(find_in_video(session.video_path, cancelled=cancelled))
+    # Named by where they sit, so one watermark that jumps corners reads as such; a number
+    # is added only when two findings would share a name.
+    labels = [tr("移动水印") if f.moving else
+              tr("{what}（{where}）", what=_finding_label(f), where=_position(f.box, info.width, info.height))
+              for f in findings]
     found = []
-    for n, f in enumerate(find_in_video(session.video_path, cancelled=cancelled), 1):
-        label = tr("移动水印") if f.moving else _finding_label(f)
-        entry, mask = _entry(f"{label} {n}", f, f.mask)
+    for n, (f, label) in enumerate(zip(findings, labels), 1):
+        if labels.count(label) > 1:
+            label = f"{label} {labels[:n].count(label)}"
+        entry, mask = _entry(label, f, f.mask)
         if f.moving:
             entry["detail"] += " · " + tr("会跟踪画面移动")
             entry.update(track=True, prompt={"frame_index": f.frame_index, "points": [],
@@ -315,6 +322,14 @@ def find_on_video(session: SessionData, cancelled: Optional[Callable[[], bool]] 
             entry["frames"] = [[int(a), int(b)] for a, b in f.frames]
         found.append((entry, mask))
     return found
+
+
+def _position(box, width: int, height: int) -> str:
+    """Where a box sits in the frame, in words (by its centre, in thirds)."""
+    x0, y0, x1, y1 = box
+    col = min(2, int(3 * (x0 + x1) / 2 / max(width, 1)))
+    row = min(2, int(3 * (y0 + y1) / 2 / max(height, 1)))
+    return tr([["左上角", "顶部", "右上角"], ["左侧", "中间", "右侧"], ["左下角", "底部", "右下角"]][row][col])
 
 
 def _finding_label(f) -> str:
