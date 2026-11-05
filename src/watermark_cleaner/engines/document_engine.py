@@ -5,7 +5,8 @@ plausible-looking but wrong characters). On paper the background is known instea
 the page colour, tinted by the watermark. A median filter wider than the text strokes
 removes the thin text and keeps that tinted background, edges and all; dividing it out
 (flat-field correction) turns the watermark back into paper while dark ink survives, and
-remaining ink is made neutral grey so no watermark colour is left on it. An opaque logo
+remaining ink is made neutral grey so no watermark colour is left on it. Anything lighter
+than ink left inside the selection (a watermark of thin light text) becomes paper. An opaque logo
 (mostly far from the paper colour) hides everything under it and is simply filled with
 paper of the same grain.
 """
@@ -57,6 +58,12 @@ class DocumentEngine(Engine):
         lum = flat.mean(axis=2, keepdims=True)
         ink = lum < 0.75 * paper.mean()
         flat = np.where(ink, np.repeat(lum, 3, axis=2) * (paper / paper.mean()), flat)
+        # A watermark of thin light text is as thin as the real text, so the median keeps it
+        # and it survives the division. Only dark ink is content: lighter marks become paper,
+        # with a soft step so the anti-aliased edges of the text stay.
+        tone = float(paper.mean())
+        fade = np.clip((flat.mean(axis=2, keepdims=True) - 0.55 * tone) / (0.25 * tone), 0, 1)
+        flat = flat * (1 - fade) + paper * fade
         # Opaque marks (a solid logo) hide whatever is under them: plain paper with its grain.
         light_px = sample[sample.mean(axis=1) >= np.percentile(sample.mean(axis=1), 50)]
         grain = float(np.clip(light_px.std(axis=0).mean(), 0, 12))
