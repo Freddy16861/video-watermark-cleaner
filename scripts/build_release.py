@@ -53,7 +53,7 @@ from packaging.utils import canonicalize_name
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_OUT = ROOT.parent / "发布"
-EDITION_NAMES = {"personal": "个人版", "commercial": "商业版"}
+EDITION_NAMES = {"personal": "个人版", "commercial": "Biz版"}
 VARIANT_NAMES = {"cuda": "N卡版", "cpu": "CPU版"}
 BUNDLED_MODELS = {"cuda": ("sam2.1-hiera-large", "lama", "florence-2-large"), "cpu": ("lama",)}
 PORT = 8615
