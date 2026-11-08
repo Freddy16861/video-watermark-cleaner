@@ -53,6 +53,16 @@ def unavailable_reason() -> Optional[str]:
     return None
 
 
+def box_mask(shape: Tuple[int, int], box: Sequence[float]) -> np.ndarray:
+    """A filled rectangle: the mask of a dragged box when SAM cannot run (no CUDA)."""
+    height, width = shape
+    x0, x1 = sorted(int(round(v)) for v in (box[0], box[2]))
+    y0, y1 = sorted(int(round(v)) for v in (box[1], box[3]))
+    mask = np.zeros((height, width), np.uint8)
+    mask[max(0, y0):max(0, y1 + 1), max(0, x0):max(0, x1 + 1)] = 255
+    return mask
+
+
 class SamTracker:
     _lock = threading.Lock()
     _shared: Optional["SamTracker"] = None

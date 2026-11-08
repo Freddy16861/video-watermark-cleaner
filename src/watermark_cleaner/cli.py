@@ -145,7 +145,7 @@ def _track_from_auto(args) -> MaskTrack:
 
 
 def _track_from_box(args) -> MaskTrack:
-    from .tracking import Prompt, SamTracker
+    from .tracking import Prompt, SamTracker, box_mask, unavailable_reason
 
     try:
         box = tuple(float(v) for v in args.box.split(","))
@@ -153,6 +153,8 @@ def _track_from_box(args) -> MaskTrack:
     except (ValueError, AssertionError):
         raise SystemExit("--box 的格式是 x0,y0,x1,y1") from None
     prompt = Prompt(frame_index=args.box_frame, box=box)
+    if not args.track and unavailable_reason() is not None:  # no CUDA: the box itself is the mask
+        return MaskTrack.from_static(box_mask(read_frame(args.input, args.box_frame).shape[:2], box))
     tracker = SamTracker.shared()
     if args.track:
         with tqdm(desc="跟踪水印", disable=args.no_progress, unit="帧") as bar:

@@ -155,6 +155,7 @@ EN = {
     # SAM / Florence
     "缺少 SAM 2.1 权重，请运行 scripts/setup_models.py sam2": "SAM 2.1 weights are missing. Run scripts/setup_models.py sam2",
     "SAM 2.1 不可用：{reason}": "SAM 2.1 is unavailable: {reason}",
+    "没有可用的 NVIDIA 显卡时不能点选，请在画面上拖一个框。": "Clicking needs an NVIDIA graphics card. Drag a box on the picture instead.",
     "缺少 Florence-2 权重，请运行 scripts/setup_models.py florence":
         "Florence-2 weights are missing. Run scripts/setup_models.py florence",
     "自动识别不可用：{reason}": "Automatic detection is unavailable: {reason}",

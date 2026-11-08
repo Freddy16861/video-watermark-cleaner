@@ -26,6 +26,13 @@ Usage:
     .venv\\Scripts\\python scripts/build_release.py                      # personal edition -> ../发布/
     .venv\\Scripts\\python scripts/build_release.py --edition commercial
     .venv\\Scripts\\python scripts/build_release.py --zip                # also <folder>.zip
+
+Hardware variants of the commercial edition (--variant needs --edition commercial):
+    .venv\\Scripts\\python scripts/build_release.py --edition commercial --variant cuda --zip
+    <CPU venv>\\Scripts\\python scripts/build_release.py --edition commercial --variant cpu --zip
+The runtime is copied from the Python running this script, so the cpu variant must run from a
+venv with PyTorch's CPU build (`pip install -r requirements.txt` from PyPI on Windows). It ships
+LaMa only: Florence-2 and SAM 2.1 refuse to run without CUDA. The self-check rejects a wrong torch.
 """
 
 from __future__ import annotations
@@ -47,7 +54,8 @@ from packaging.utils import canonicalize_name
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_OUT = ROOT.parent / "发布"
 EDITION_NAMES = {"personal": "个人版", "commercial": "商业版"}
-BUNDLED_MODELS = ("sam2.1-hiera-large", "lama", "florence-2-large")
+VARIANT_NAMES = {"cuda": "N卡版", "cpu": "CPU版"}
+BUNDLED_MODELS = {"cuda": ("sam2.1-hiera-large", "lama", "florence-2-large"), "cpu": ("lama",)}
 PORT = 8615
 
 # Standard library parts an end user never needs.
@@ -149,8 +157,8 @@ def _copy_app(dest: Path, edition: str) -> None:
         f'# Written by scripts/build_release.py\nEDITION = "{edition}"\n', encoding="utf-8")
 
 
-def _copy_models(dest: Path) -> None:
-    for name in BUNDLED_MODELS:
+def _copy_models(dest: Path, variant: str) -> None:
+    for name in BUNDLED_MODELS[variant]:
         src = ROOT / "models" / name
         if not src.is_dir():
             raise SystemExit(f"缺少 models/{name}，请先运行 scripts/setup_models.py")
@@ -198,20 +206,29 @@ def _copy_ffmpeg(dest: Path) -> str:
     return version
 
 
-def _write_docs(dest: Path, version: str, edition: str, ffmpeg: str) -> None:
+def _write_docs(dest: Path, version: str, edition: str, ffmpeg: str, variant: str, title: str) -> None:
     commercial = edition == "commercial"
+    cpu = variant == "cpu"
     engines = "视频：导入组件包后可用 ProPainter（标准）和 MiniMax-Remover（高质量）；未导入时只有 OpenCV 快速模式。"
     license_part = ("授权：需要授权码。打开后点窗口右上角的授权状态，输入授权码激活（需联网）；\n"
                     "  激活后可离线使用一段时间，联网时自动校验。后台开放试用时，第一次联网打开会先自动试用。\n"
                     if commercial else "")
-    packs = ("""
+    packs = "" if cpu else ("""
 导入组件包（ProPainter / MiniMax 视频引擎）
   1. 下载 组件包.zip（或单独的 组件包-P.zip、组件包-M.zip），不用解压。
   2. 在 Fremover 窗口右上角「偏好设置」→「导入模型包…」，选中下载的文件。
   3. 导入时会逐个文件校验，通过后才替换；MiniMax 还会从 GitHub 下载两个代码文件（需联网）。
   组件包仅限非商业用途。
 """)
-    text = f"""Fremover {version} {EDITION_NAMES[edition]}：视频、图片、PDF、Word 去水印（全部在本机处理）
+    features = """  图片：LaMa 修补（用 CPU 运行，比显卡慢），水印需要手动框选；文档净化和快速模式可用。
+  PDF / Word：水印对象直接从文件里删除（Word 页面预览需要安装 Microsoft Word）。
+  视频：OpenCV 快速模式，自动找固定位置的水印。
+  本版本不含：AI 视频引擎（ProPainter、MiniMax）、AI 自动识别水印、移动水印跟踪。这些功能需要 NVIDIA 显卡，请使用 N卡版。""" if cpu else f"""  图片 / PDF 扫描页：LaMa 修补，Florence-2 自动找水印，SAM 2.1 框选。
+  PDF / Word：水印对象直接从文件里删除（Word 页面预览需要安装 Microsoft Word）。
+  {engines}"""
+    requirements = "  不需要独立显卡，处理速度取决于 CPU。" if cpu else """  AI 引擎需要 NVIDIA 显卡（驱动支持 CUDA 13），MiniMax 约需 10 GB 显存。
+  没有显卡时仍可处理 PDF / Word 里的水印对象，视频可用 OpenCV 快速模式。"""
+    text = f"""Fremover {version} {title}：视频、图片、PDF、Word 去水印（全部在本机处理）
 
 使用
   解压后双击 Fremover.exe，打开 Fremover 窗口；关闭窗口即退出。不需要安装。
@@ -220,41 +237,38 @@ def _write_docs(dest: Path, version: str, edition: str, ffmpeg: str) -> None:
   可以右键 Fremover.exe →「发送到 → 桌面快捷方式」。
 {license_part}
 功能
-  图片 / PDF 扫描页：LaMa 修补，Florence-2 自动找水印，SAM 2.1 框选。
-  PDF / Word：水印对象直接从文件里删除（Word 页面预览需要安装 Microsoft Word）。
-  {engines}
+{features}
 {packs}
 系统要求
   Windows 10 / 11 64 位（自带 WebView2；极少数精简版 Windows 需要另装 Microsoft Edge WebView2 运行时）。
-  AI 引擎需要 NVIDIA 显卡（驱动支持 CUDA 13）{{vram}}。
-  没有显卡时仍可处理 PDF / Word 里的水印对象，视频可用 OpenCV 快速模式。
+{requirements}
   不要把文件夹放在带有特殊权限的位置（如 C:\\Program Files），放在 D:\\Fremover 这类目录即可。
 """
-    text = text.replace("{vram}", "，MiniMax 约需 10 GB 显存")
     (dest / "使用说明.txt").write_text(text, encoding="utf-8-sig")
     third = """本软件附带的第三方组件
   Python             PSF License                 runtime/LICENSE.txt
-  SAM 2.1            Apache-2.0                  https://github.com/facebookresearch/sam2
-  Big-LaMa           Apache-2.0                  https://github.com/advimman/lama
-  Florence-2-large   MIT                         https://huggingface.co/microsoft/Florence-2-large
-  pywebview          BSD-3-Clause                窗口；用 Windows 自带的 Microsoft Edge WebView2 显示界面
+{sam}  Big-LaMa           Apache-2.0                  https://github.com/advimman/lama
+{florence}  pywebview          BSD-3-Clause                窗口；用 Windows 自带的 Microsoft Edge WebView2 显示界面
   FFmpeg             GPL-3.0（tools/ffmpeg-LICENSE.txt）  {ffmpeg}
                      作为独立程序调用，未修改；源代码见 https://ffmpeg.org 与 https://www.gyan.dev/ffmpeg/builds/
   PyTorch 等 Python 库的许可证见 runtime/Lib/site-packages/*.dist-info。
-""".format(ffmpeg=ffmpeg)
+""".format(ffmpeg=ffmpeg,
+           sam="" if cpu else "  SAM 2.1            Apache-2.0                  https://github.com/facebookresearch/sam2\n",
+           florence="" if cpu else "  Florence-2-large   MIT                         https://huggingface.co/microsoft/Florence-2-large\n")
     (dest / "第三方许可.txt").write_text(third, encoding="utf-8-sig")
 
 
 # -- check & zip ---------------------------------------------------------------------------
 
-def _check(dest: Path, edition: str) -> None:
+def _check(dest: Path, edition: str, variant: str) -> None:
     code = ("import sys; sys.path.insert(0, r'%s');"
             "import watermark_cleaner.web.app as a, watermark_cleaner.paths as p, watermark_cleaner.desktop, torch, webview;"
             "assert p.edition() == %r, p.edition();"
+            "assert (torch.version.cuda is not None) == %r, ('wrong torch build', torch.__version__);"
             "assert str(p.PROJECT_ROOT) == r'%s', p.PROJECT_ROOT;"
             "import watermark_cleaner.video_io as v; assert v.ensure_ffmpeg().startswith(str(p.PROJECT_ROOT)), v.ensure_ffmpeg();"
             "print('  Python', sys.version.split()[0], '· torch', torch.__version__, '· edition', p.edition())"
-            ) % (dest / "app", edition, dest)
+            ) % (dest / "app", edition, variant == "cuda", dest)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTHON", "VIRTUAL_ENV", "WMC_"))}
     env.update(PYTHONNOUSERSITE="1", PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
     done = subprocess.run([str(dest / "runtime" / "python.exe"), "-s", "-c", code], cwd=dest, env=env,
@@ -282,6 +296,7 @@ def _size(path: Path) -> int:
 def main() -> None:
     parser = argparse.ArgumentParser(description="打包 Fremover 免安装版（Windows）。")
     parser.add_argument("--edition", choices=sorted(EDITION_NAMES), default="personal", help="版本，默认 personal（个人版）")
+    parser.add_argument("--variant", choices=sorted(VARIANT_NAMES), help="商业版的硬件版本：cuda（N卡版）或 cpu（CPU版）")
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT, help=f"输出文件夹，默认 {DEFAULT_OUT}")
     parser.add_argument("--zip", action="store_true", help="另外压缩成 <文件夹名>.zip")
     parser.add_argument("--force", action="store_true", help="覆盖已存在的同名输出")
@@ -292,8 +307,13 @@ def main() -> None:
     if sys.prefix == sys.base_prefix:
         print("注意：没有在虚拟环境里运行，将从当前 Python 的全部已安装包里挑选依赖。")
 
+    if args.variant and args.edition != "commercial":
+        raise SystemExit("--variant 只用于商业版")
+    variant = args.variant or "cuda"
+    title = EDITION_NAMES[args.edition] + (f"-{VARIANT_NAMES[args.variant]}" if args.variant else "")
+
     version = _version()
-    dest = args.out / f"Fremover-{version}-{EDITION_NAMES[args.edition]}"
+    dest = args.out / f"Fremover-{version}-{title}"
     if dest.exists():
         if not args.force:
             raise SystemExit(f"{dest} 已存在，加 --force 覆盖")
@@ -310,17 +330,17 @@ def main() -> None:
     print(f"  {len(dists)} 个依赖包，{size / 1e9:.2f} GB")
     print("[2/6] 程序")
     _copy_app(dest / "app", args.edition)
-    print(f"[3/6] 模型与 ffmpeg：{', '.join(BUNDLED_MODELS)}")
-    _copy_models(dest / "models")
+    print(f"[3/6] 模型与 ffmpeg：{', '.join(BUNDLED_MODELS[variant])}")
+    _copy_models(dest / "models", variant)
     ffmpeg = _copy_ffmpeg(dest / "tools")
     print(f"  {ffmpeg}")
     (dest / "third_party").mkdir()
     (dest / "output").mkdir()
     print("[4/6] Fremover.exe 与说明")
     _write_launcher(dest, version)
-    _write_docs(dest, version, args.edition, ffmpeg)
+    _write_docs(dest, version, args.edition, ffmpeg, variant, title)
     print("[5/6] 自检")
-    _check(dest, args.edition)
+    _check(dest, args.edition, variant)
     print(f"完成：{dest}  {_size(dest) / 1e9:.2f} GB")
     if args.zip:
         print("[6/6] 压缩（需要几分钟）")

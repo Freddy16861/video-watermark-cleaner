@@ -35,7 +35,7 @@ from ..jobs import JobManager
 from ..masking import MaskTrack, solidify
 from ..pipeline import clean_still, preview_frame, remove_watermark
 from ..session import SessionManager
-from ..tracking import Prompt, SamTracker, sharpen_candidates
+from ..tracking import Prompt, SamTracker, box_mask, sharpen_candidates
 from ..tracking import unavailable_reason as sam_unavailable_reason
 from ..documents.docx_doc import DocxDocument, word_convert_to_docx, word_unavailable_reason
 from ..documents.pdf_doc import PdfDocument, VIEW_DPI, page_sizes, write_clean_pdf
@@ -530,11 +530,11 @@ async def frame_image(session_id: str, frame_index: int, width: int = Query(960)
 @app.post("/api/sessions/{session_id}/objects")
 async def add_object(session_id: str, req: SegmentRequest) -> Dict[str, Any]:
     session = _session(session_id)
-    reason = sam_unavailable_reason()
-    if reason:
-        raise HTTPException(status_code=400, detail=tr("无法使用框选/点选：{reason}", reason=reason))
+    sam_off = sam_unavailable_reason() is not None
     if not req.points and not req.box:
         raise HTTPException(status_code=400, detail=tr("请在画面上点一下或拖一个框。"))
+    if sam_off and not req.box:
+        raise HTTPException(status_code=400, detail=tr("没有可用的 NVIDIA 显卡时不能点选，请在画面上拖一个框。"))
     media = session_media(session)
     if media == "docx":
         raise HTTPException(status_code=400, detail=tr("Word 文档请在列表里勾选识别出的水印；它们会从文件里直接删除。"))
@@ -543,12 +543,15 @@ async def add_object(session_id: str, req: SegmentRequest) -> Dict[str, Any]:
                     points=[(p[0], p[1], bool(p[2]) if len(p) > 2 else True) for p in req.points],
                     box=tuple(req.box) if req.box else None)
     frame = await _in_thread(load_still, session, page if media != "video" else max(0, req.frame_index))
-    async with SAM_LOCK:
-        try:
-            tracker = await _in_thread(SamTracker.shared)
-            mask = await _in_thread(tracker.segment, frame, prompt)
-        except Exception as exc:
-            raise HTTPException(status_code=500, detail=tr("分割失败：{error}", error=exc)) from exc
+    if sam_off:  # SAM needs CUDA; without it the dragged box itself is the mask
+        mask = box_mask(frame.shape[:2], prompt.box)
+    else:
+        async with SAM_LOCK:
+            try:
+                tracker = await _in_thread(SamTracker.shared)
+                mask = await _in_thread(tracker.segment, frame, prompt)
+            except Exception as exc:
+                raise HTTPException(status_code=500, detail=tr("分割失败：{error}", error=exc)) from exc
     if not (mask > 0).any():
         raise HTTPException(status_code=422, detail=tr("这个位置没有分割出物体，换个位置或改用拖框试试。"))
     if media != "video":  # stills: a solid shape inpaints cleaner than a ragged one
@@ -558,7 +561,7 @@ async def add_object(session_id: str, req: SegmentRequest) -> Dict[str, Any]:
     entry = {
         "id": uuid.uuid4().hex[:16], "kind": "manual", "label": tr("手动选区 {n}", n=manual),
         "bbox": [int(x), int(y), int(w), int(h)], "area": int((mask > 0).sum()), "score": None,
-        "track": req.track if media != "image" else False, "refined": True, "page": page,
+        "track": req.track and media != "image" and not (sam_off and media == "video"), "refined": not sam_off, "page": page,
         "prompt": {"frame_index": req.frame_index, "points": [list(p) for p in prompt.points],
                    "box": list(prompt.box) if prompt.box else None},
     }
