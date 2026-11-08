@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fremover"
-version = "1.3.0"
+version = "1.3.1"
 description = "Watermark removal for videos (ProPainter / MiniMax-Remover), images (LaMa), PDF and Word documents, with SAM 2.1 selection and a local web UI."
 readme = "README.md"
 requires-python = ">=3.10"
