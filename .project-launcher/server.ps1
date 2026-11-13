@@ -132,6 +132,17 @@ try {
         [Environment]::SetEnvironmentVariable($entry.Name, [string]$entry.Value, 'Process')
       }
     }
+    $modalConfig = Join-Path $runtimeRoot 'modal-app.txt'
+    $publicConfig = Join-Path $runtimeRoot 'public-host.txt'
+    if (Test-Path -LiteralPath $publicConfig) {
+      $oldEnvironment['WMC_PUBLIC_HOST'] = [Environment]::GetEnvironmentVariable('WMC_PUBLIC_HOST', 'Process')
+      [Environment]::SetEnvironmentVariable('WMC_PUBLIC_HOST', [IO.File]::ReadAllText($publicConfig).Trim(), 'Process')
+    }
+    if (Test-Path -LiteralPath $modalConfig) {
+      $oldEnvironment['WMC_MODAL_APP'] = [Environment]::GetEnvironmentVariable('WMC_MODAL_APP', 'Process')
+      $modalApp = [IO.File]::ReadAllText($modalConfig).Trim()
+      [Environment]::SetEnvironmentVariable('WMC_MODAL_APP', $modalApp, 'Process')
+    }
     try {
       $child = Start-Process -FilePath $executable.Source -ArgumentList $arguments -WorkingDirectory $projectRoot -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
     } finally {

@@ -127,6 +127,26 @@ ProPainter、MiniMax-Remover 体积大、许可证只允许非商业使用，所
 - 从源码也能用窗口方式运行：`.venv\Scripts\pythonw -m watermark_cleaner.desktop`（`start-server.bat` 仍是浏览器方式，开发时用）。
 - 个人版约 6.3 GB（未压缩），其中依赖包约 3.5 GB（大头是 PyTorch CUDA 版）、模型约 2.5 GB。
 
+## Modal GPU
+
+公网试用额度可通过 `WMC_TRIAL_QUOTA=1` 启用。它按访客 Cookie 和 IP 各限制每天 3 次，两者任一达到上限就暂停提交。同一公网 IP 下的访客共享 IP 额度。额度按部署机器的本地日期重置，并保存在 `.local-server/trial-quota.db`。浏览器通过 HTTPS 接收访客 Cookie。
+
+启用时，源站应监听回环地址并通过 Cloudflare Tunnel 接收公网流量，Uvicorn 使用 `--no-proxy-headers`，确保应用只接受本机隧道提供的 `CF-Connecting-IP`。试用额度只是提交限制，公开路由前还需要配置访客文件隔离和上传限制。
+
+Windows 本机负责解码、裁剪、遮罩合成、编码和音轨。选择 Modal 引擎后，云端只接收推理所需的连续画面与遮罩或待识别的帧。OpenCV 快速修复、矩形框选和视频预览可在本机运行。选择「AI 识别（Modal GPU）」调用 Florence 和 SAM，点选或启用移动水印跟踪会调用 SAM。
+
+在 PowerShell 中运行以下命令，然后双击 `start-server.bat`。如果服务已启动，先双击 `stop-server.bat`。
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -e '.[modal]'
+.\.venv\Scripts\modal.exe token new
+.\.venv\Scripts\modal.exe deploy scripts/modal_gpu.py
+New-Item -ItemType Directory -Force .local-server | Out-Null
+Set-Content .local-server/modal-app.txt fremover-gpu
+```
+
+模型权重在 Modal 构建镜像时下载。ProPainter 和 MiniMax 的上游权重限非商业使用。最多启动一个 GPU 容器，优先 L4，缺货时使用 A10，空闲缩容窗口为 15 秒。
+
 ## 命令行
 
 ```bash

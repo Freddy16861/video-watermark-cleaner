@@ -1,7 +1,7 @@
 """Language of user-facing messages (web UI errors, labels, job stages).
 
 The Chinese text is the message id: `tr("任务不存在。")` returns it unchanged for "zh" and
-the English entry for "en" (the default). Templates take named fields:
+the English entry for "en". Templates take named fields:
 `tr("第 {page} 页", page=3)`. The web app sets the language per request from the
 `X-UI-Lang` header; background work runs with the language of the request that started it.
 Logs stay as they are.
@@ -12,14 +12,14 @@ from __future__ import annotations
 import contextvars
 from typing import Any
 
-DEFAULT_LANGUAGE = "en"
+DEFAULT_LANGUAGE = "zh"
 LANGUAGES = ("en", "zh")
 _LANG: contextvars.ContextVar[str] = contextvars.ContextVar("ui_lang", default=DEFAULT_LANGUAGE)
 
 
 def normalize(code: str | None) -> str:
     code = (code or "").lower()
-    return "zh" if code.startswith("zh") else DEFAULT_LANGUAGE
+    return "en" if code.startswith("en") else DEFAULT_LANGUAGE
 
 
 def get_language() -> str:

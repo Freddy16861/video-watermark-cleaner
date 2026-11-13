@@ -10,14 +10,15 @@ from __future__ import annotations
 
 import logging
 import threading
-from dataclasses import dataclass, field
+from itertools import islice
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable, Iterator, List, Optional, Sequence, Tuple
 
 import cv2
 import numpy as np
 
-from . import paths
+from . import modal_client, paths
 from .i18n import tr
 from .masking import MaskTrack
 from .video_io import iter_frames, probe, read_frames
@@ -42,6 +43,8 @@ class Prompt:
 
 
 def unavailable_reason() -> Optional[str]:
+    if modal_client.configured():
+        return modal_client.unavailable_reason()
     try:
         import torch
     except ImportError:
@@ -68,6 +71,9 @@ class SamTracker:
     _shared: Optional["SamTracker"] = None
 
     def __init__(self) -> None:
+        if modal_client.configured():
+            self.worker = modal_client.worker()
+            return
         import torch
         from transformers import Sam2VideoModel, Sam2VideoProcessor
 
@@ -90,11 +96,9 @@ class SamTracker:
     @classmethod
     def release(cls) -> None:
         with cls._lock:
-            if cls._shared is not None:
-                cls._shared = None
-                import torch
-
-                torch.cuda.empty_cache()
+            tracker, cls._shared = cls._shared, None
+            if tracker is not None and hasattr(tracker, "torch"):
+                tracker.torch.cuda.empty_cache()
 
     # -- helpers -----------------------------------------------------------------------
 
@@ -137,6 +141,9 @@ class SamTracker:
     def _stream(self, frames: Iterable[np.ndarray], prompt: Prompt,
                 on_mask: Callable[[np.ndarray], None], cancelled: Optional[Callable[[], bool]] = None) -> None:
         """Track through `frames` (the first one carries the prompt); call `on_mask` per frame."""
+        if modal_client.configured():
+            self._remote_stream(frames, prompt, on_mask, cancelled)
+            return
         torch = self.torch
         session = self.processor.init_video_session(
             inference_device=self.device, inference_state_device=self.device, dtype=self.dtype
@@ -163,10 +170,30 @@ class SamTracker:
                 on_mask(mask)
                 self._prune(session, i)
 
+    def _remote_stream(self, frames, prompt, on_mask, cancelled):
+        source = iter(frames)
+        anchor = None
+        while batch := list(islice(source, 16)):
+            window = batch if anchor is None else [anchor, *batch]
+            width = window[0].shape[1]
+            packed = modal_client.run(self.worker.track_window, np.stack(window), asdict(prompt),
+                                      cancelled=cancelled)
+            masks = np.unpackbits(packed, axis=-1, count=width) * 255
+            for mask in masks[int(anchor is not None):]:
+                on_mask(mask)
+            anchor = window[-1]
+            x, y, w, h = cv2.boundingRect(masks[-1])
+            if not (w and h):
+                # Reacquire around the last known position if the object briefly disappears.
+                continue
+            prompt = Prompt(box=(x, y, x + w - 1, y + h - 1))
+
     # -- public API ----------------------------------------------------------------------
 
     def segment(self, frame_bgr: np.ndarray, prompt: Prompt) -> np.ndarray:
         """Mask for one frame only (used for the live preview while clicking)."""
+        if modal_client.configured():
+            return modal_client.run(self.worker.segment, frame_bgr, asdict(prompt))
         result: List[np.ndarray] = []
         self._stream([frame_bgr], prompt, result.append)
         return result[0]

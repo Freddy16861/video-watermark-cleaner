@@ -1,6 +1,6 @@
 "use strict";
 
-// UI language. English is the default; the choice is remembered in this browser.
+// UI language. Chinese is the default; the choice is remembered in this browser.
 // Static markup carries data-i18n / data-i18n-title / data-i18n-aria / data-i18n-html
 // (plus optional data-i18n-vars JSON) and is re-translated in place on change.
 // Dynamic text re-renders through onLanguageChange(). Console output is not translated.
@@ -39,6 +39,9 @@ MESSAGES.en = {
   "engine.aria": "Removal engine",
   "detect.label": "Find watermark",
   "detect.auto": "Detect automatically",
+  "trial.remaining": "Trials left today: {n}",
+  "trial.position": "Queue position: {n}",
+  "detect.cloud": "AI detection (Modal GPU)",
   "detect.manual": "I'll select it",
   "upload.locate": "Upload and find watermark",
   "upload.document": "Upload and analyze document",
@@ -144,7 +147,7 @@ MESSAGES.en = {
   "settings.crf": "Video output quality",
   "settings.crfHint": "H.264, original audio kept as is",
   "settings.crf.12": "Near lossless", "settings.crf.16": "High", "settings.crf.20": "Standard", "settings.crf.24": "Small file",
-  "settings.steps": "MiniMax sampling steps",
+  "settings.steps": "High-quality sampling steps",
   "settings.stepsHint": "More steps are more detailed, and slower",
   "settings.steps.6": "6 steps (recommended)", "settings.steps.12": "12 steps", "settings.steps.20": "20 steps",
   "settings.opencv": "OpenCV algorithm",
@@ -177,8 +180,7 @@ MESSAGES.en = {
   "job.open": "Open",
   "job.download": "Download",
   "job.reveal": "Open folder",
-  "footer.models": "Models used",
-  "footer.license": "ProPainter and MiniMax-Remover are for non-commercial use only. Only process files you have the right to process.",
+  "footer.license": "Only process files you have the right to process.",
   "license.title": "License",
   "license.close": "Close",
   "license.code": "License code",
@@ -225,6 +227,9 @@ MESSAGES.zh = {
   "engine.aria": "去除引擎",
   "detect.label": "定位水印",
   "detect.auto": "自动检测",
+  "trial.remaining": "今日剩余 {n} 次试用",
+  "trial.position": "排队第 {n} 位",
+  "detect.cloud": "AI 识别（Modal GPU）",
   "detect.manual": "我来框选",
   "upload.locate": "上传并定位水印",
   "upload.document": "上传并分析文档",
@@ -330,7 +335,7 @@ MESSAGES.zh = {
   "settings.crf": "视频成品画质",
   "settings.crfHint": "H.264 编码，原音轨直接保留",
   "settings.crf.12": "接近无损", "settings.crf.16": "高", "settings.crf.20": "标准", "settings.crf.24": "小文件",
-  "settings.steps": "MiniMax 采样步数",
+  "settings.steps": "高质量模式采样步数",
   "settings.stepsHint": "步数越多越细致，也越慢",
   "settings.steps.6": "6 步（推荐）", "settings.steps.12": "12 步", "settings.steps.20": "20 步",
   "settings.opencv": "OpenCV 算法",
@@ -363,8 +368,7 @@ MESSAGES.zh = {
   "job.open": "打开",
   "job.download": "下载",
   "job.reveal": "打开文件夹",
-  "footer.models": "使用的模型",
-  "footer.license": "ProPainter 与 MiniMax-Remover 仅限非商业用途。请只处理你有权处理的文件。",
+  "footer.license": "请只处理你有权处理的文件。",
   "license.title": "授权",
   "license.close": "关闭",
   "license.code": "授权码",
@@ -388,7 +392,7 @@ const LANGUAGES = [
 
 const I18N = (() => {
   const STORAGE_KEY = "wmc-lang";
-  const DEFAULT = "en";
+  const DEFAULT = "zh";
   const byCode = new Map(LANGUAGES.map((l) => [l.code, l]));
   const listeners = new Set();
   let current = DEFAULT;

@@ -9,11 +9,15 @@ from .base import Engine, EngineSpec
 from .document_engine import DocumentEngine
 from .lama_engine import LamaEngine
 from .minimax_engine import MiniMaxEngine
+from .modal_engine import ModalLaMa, ModalMiniMax, ModalProPainter
 from .opencv_engine import OpenCVEngine
 from .propainter_engine import ProPainterEngine
 
 ENGINES: Dict[str, Type[Engine]] = {
-    cls.name: cls for cls in (OpenCVEngine, ProPainterEngine, MiniMaxEngine, LamaEngine, DocumentEngine)  # fast to best: the order shown
+    cls.name: cls for cls in (
+        OpenCVEngine, ProPainterEngine, ModalProPainter, MiniMaxEngine, ModalMiniMax,
+        LamaEngine, ModalLaMa, DocumentEngine,
+    )
 }
 DEFAULT_ENGINE = "propainter"
 DEFAULT_IMAGE_ENGINE = "lama"

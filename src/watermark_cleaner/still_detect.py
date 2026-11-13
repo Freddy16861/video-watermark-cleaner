@@ -26,7 +26,7 @@ from typing import List, Optional, Sequence, Tuple
 import cv2
 import numpy as np
 
-from . import paths
+from . import modal_client, paths
 from .i18n import tr
 
 LOGGER = logging.getLogger(__name__)
@@ -54,6 +54,8 @@ class Finding:
 
 
 def unavailable_reason() -> Optional[str]:
+    if modal_client.configured():
+        return modal_client.unavailable_reason()
     try:
         import torch
     except ImportError:
@@ -70,6 +72,9 @@ class FlorenceDetector:
     _shared: Optional["FlorenceDetector"] = None
 
     def __init__(self) -> None:
+        if modal_client.configured():
+            self.worker = modal_client.worker()
+            return
         import torch
         from transformers import AutoProcessor, Florence2ForConditionalGeneration
 
@@ -92,13 +97,13 @@ class FlorenceDetector:
     @classmethod
     def release(cls) -> None:
         with cls._lock:
-            if cls._shared is not None:
-                cls._shared = None
-                import torch
-
-                torch.cuda.empty_cache()
+            detector, cls._shared = cls._shared, None
+            if detector is not None and hasattr(detector, "torch"):
+                detector.torch.cuda.empty_cache()
 
     def _run(self, image_bgr: np.ndarray, task: str, text: str = ""):
+        if modal_client.configured():
+            return modal_client.run(self.worker.florence, image_bgr, task, text)
         from PIL import Image
 
         pil = Image.fromarray(cv2.cvtColor(image_bgr, cv2.COLOR_BGR2RGB))

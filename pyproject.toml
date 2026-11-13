@@ -42,6 +42,7 @@ ai = [
 
 # License checks of the commercial edition (Fredicense).
 license = ["cryptography>=42", "node-semver>=0.9"]
+modal = ["modal>=1.6,<2"]
 
 dev = ["pytest>=8", "cryptography>=42", "node-semver>=0.9"]
 

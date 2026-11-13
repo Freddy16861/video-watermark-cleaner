@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Fremover · Watermark remover</title>
+  <title>Fremover · 去水印</title>
   <script>
     try { const t = localStorage.getItem("wmc-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}
   </script>
@@ -48,6 +48,7 @@
         <label id="detect-label" class="quality-label"><span data-i18n="detect.label">Find watermark</span>
           <select id="detect-mode">
             <option value="auto" data-i18n="detect.auto">Detect automatically</option>
+            <option value="cloud" data-i18n="detect.cloud" hidden>AI detection (Modal GPU)</option>
             <option value="manual" data-i18n="detect.manual">I'll select it</option>
           </select>
         </label>
@@ -125,6 +126,7 @@
         <select id="set-steps"><option value="6" data-i18n="settings.steps.6"></option><option value="12" data-i18n="settings.steps.12"></option><option value="20" data-i18n="settings.steps.20"></option></select></div>
       <div class="setting-row"><div><span data-i18n="settings.opencv"></span><small data-i18n="settings.opencvHint"></small></div>
         <select id="set-opencv"><option value="telea">Telea</option><option value="ns">Navier-Stokes</option></select></div>
+      <div id="component-settings">
       <div class="eyebrow settings-group">COMPONENTS</div>
       <div id="component-list" class="component-list"></div>
       <div id="component-progress" class="component-progress" hidden>
@@ -136,6 +138,7 @@
         <button id="component-cancel" class="text-button" type="button" data-i18n="components.cancel" hidden>Cancel import</button>
       </div>
       <p class="small-note" data-i18n="components.note"></p>
+      </div>
       <div class="setting-row"><div data-i18n="settings.theme"></div>
         <select id="set-theme"><option value="system" data-i18n="settings.theme.system"></option><option value="light" data-i18n="settings.theme.light"></option><option value="dark" data-i18n="settings.theme.dark"></option></select></div>
       <button id="settings-reset" class="text-button" type="button" data-i18n="settings.reset"></button>
@@ -148,6 +151,7 @@
       <h2><span data-i18n="jobs.title">Removal jobs</span><span id="job-count" class="count">0</span></h2>
       <button id="clear-jobs" class="text-button" type="button" data-i18n="jobs.clear">Clear finished</button>
     </div>
+    <p id="trial-quota" class="small-note" hidden></p>
     <div id="job-list"></div>
     <div id="jobs-empty" class="empty-state">
       <span class="empty-icon">↓</span>
@@ -155,8 +159,7 @@
     </div>
   </section>
 
-  <div class="platforms"><span data-i18n="footer.models">Models used</span>ProPainter<i>·</i>MiniMax-Remover<i>·</i>LaMa<i>·</i>Florence-2<i>·</i>SAM 2.1<i>·</i>OpenCV<i>·</i>PDFium</div>
-  <footer><span>Fremover v{{VERSION}}</span><span data-i18n="footer.license"></span></footer>
+  <footer><span data-i18n="footer.license"></span></footer>
 </div>
 <!-- License (commercial edition only) -->
 <dialog id="license-dialog" class="license-dialog card" aria-labelledby="license-title">
@@ -178,7 +181,7 @@
   </form>
 </dialog>
 <div id="toast" class="toast" role="status" hidden></div>
-<script src="/static/i18n.js?v={{VERSION}}"></script>
-<script src="/static/app.js?v={{VERSION}}"></script>
+<script src="/static/i18n.js?v={{ASSET_VERSION}}"></script>
+<script src="/static/app.js?v={{ASSET_VERSION}}"></script>
 </body>
 </html>

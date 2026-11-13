@@ -149,6 +149,9 @@ async function loadStatus() {
   const el = $("service-status");
   try {
     state.status = await (await api("/api/status")).json();
+    $("detect-mode").querySelector('[value="cloud"]').hidden = !state.status.modal_gpu;
+    $("component-settings").hidden = state.status.public_trial;
+    if (state.status.public_trial) $("file-input").accept = ".mp4,video/mp4";
   } catch (e) {
     el.textContent = t("status.offline");
     el.className = "service-status warn";
@@ -250,7 +253,7 @@ function renderComponents(data) {
     const row = document.createElement("div");
     row.className = "component-row";
     const name = document.createElement("div");
-    name.textContent = pkg.name;
+    name.textContent = engineLabel({ name: pkg.package, label: pkg.name });
     const hint = document.createElement("small");
     hint.textContent = t(`components.hint.${pkg.package}`);
     name.append(hint);
@@ -317,6 +320,11 @@ function engineKind() { return currentMedia() === "video" ? "video" : "image"; }
 // Scanned PDFs default to the paper-aware engine (keeps text under the watermark).
 function scannedDocument() { return currentMedia() === "pdf" && !!state.session?.info?.scanned; }
 
+function engineLabel(engine) {
+  const modeKey = `engine.short.${engine.name.replace(/^modal_/, "")}`;
+  return MESSAGES.en[modeKey] ? t(modeKey) : engine.label;
+}
+
 function renderEngines() {
   const box = $("engine-switch");
   const kind = engineKind();
@@ -331,7 +339,8 @@ function renderEngines() {
   for (const e of engines) {
     const label = document.createElement("label");
     label.title = e.unavailable ? t("engine.unavailable", { reason: e.unavailable }) : e.description;
-    label.innerHTML = `<input type="radio" name="engine" value="${e.name}"><span>${MESSAGES.en[`engine.short.${e.name}`] ? t(`engine.short.${e.name}`) : e.label}</span>`;
+    label.innerHTML = `<input type="radio" name="engine" value="${e.name}"><span></span>`;
+    label.querySelector("span").textContent = engineLabel(e);
     const input = label.querySelector("input");
     input.checked = e.name === state.engine;
     input.disabled = !!e.unavailable;
@@ -345,11 +354,12 @@ function renderEngineNote() {
   const media = currentMedia();
   const e = (state.status?.engines || []).find((x) => x.name === state.engine);
   const missing = t("engine.missing");
-  const engineName = e ? ` ${e.label} ` : t("engine.fallback");
-  let note = e ? t("engine.note", { label: e.label, description: e.description }) : missing;
-  let run = e ? t("engine.run.video", { label: e.label }) : missing;
+  const label = e ? engineLabel(e) : "";
+  const engineName = e ? ` ${label} ` : t("engine.fallback");
+  let note = e ? t("engine.note", { label, description: e.description }) : missing;
+  let run = e ? t("engine.run.video", { label }) : missing;
   if (media === "image") {
-    run = e ? t("engine.run.image", { label: e.label }) : missing;
+    run = e ? t("engine.run.image", { label }) : missing;
   } else if (media === "pdf") {
     note = t("engine.note.pdf", { engine: engineName });
     run = t("engine.run.pdf");
@@ -414,7 +424,7 @@ async function startSession() {
     const session = await uploadWithProgress(state.file, (p) => { label.textContent = t("upload.progress", { pct: Math.round(p * 100) }); });
     openEditor(session);
     const media = session.media || "video";
-    if (media === "pdf" || media === "docx" || $("detect-mode").value === "auto") await runDetection();
+    if (media === "pdf" || media === "docx" || $("detect-mode").value !== "manual") await runDetection();
     else renderObjects();
   } catch (e) {
     toast(e.message, true);
@@ -495,7 +505,8 @@ async function runDetection() {
   setBusy(["image", "pdf", "docx"].includes(media) ? `busy.detect.${media}` : "busy.detect.video");
   $("stage").hidden = false;
   try {
-    const data = await (await api(`/api/sessions/${state.session.session_id}/detect`, { method: "POST" })).json();
+    const cloud = $("detect-mode").value === "cloud" && state.status?.modal_gpu;
+    const data = await (await api(`/api/sessions/${state.session.session_id}/detect?cloud=${!!cloud}`, { method: "POST" })).json();
     state.objects = data.objects;
     if (data.info) { state.session.info = data.info; updateFrameControls(); renderEngines(); }
     if (media !== "video") {
@@ -811,7 +822,7 @@ async function runJob() {
 
 function jobStatusText(job) {
   if (job.state === "running") return t("job.running", { stage: job.stage, pct: Math.round(job.progress * 100) });
-  if (job.state === "queued") return t("job.queued");
+  if (job.state === "queued") return job.queue_position ? t("trial.position", { n: job.queue_position }) : t("job.queued");
   if (job.state === "done") return t("job.done", { name: job.output_name });
   if (job.state === "failed") return t("job.failed", { message: job.message });
   return job.stage;
@@ -867,7 +878,7 @@ function renderJobs() {
         a.href = `/api/jobs/${job.id}/download`;
         a.textContent = t("job.download");
         actions.appendChild(a);
-        actions.appendChild(makeButton(t("job.reveal"), "text-button", () => api(`/api/jobs/${job.id}/reveal`, { method: "POST" }).catch((e) => toast(e.message, true))));
+        if (!state.status?.public_trial) actions.appendChild(makeButton(t("job.reveal"), "text-button", () => api(`/api/jobs/${job.id}/reveal`, { method: "POST" }).catch((e) => toast(e.message, true))));
       }
     }
   }
@@ -911,6 +922,14 @@ function toggleImage(item, job) {
 
 let jobTimer;
 async function refreshJobs() {
+  const quota = $("trial-quota");
+  try {
+    const trial = await (await api("/api/trial-quota")).json();
+    quota.hidden = !trial.enabled;
+    if (trial.enabled) quota.textContent = t("trial.remaining", { n: trial.remaining });
+  } catch {
+    quota.hidden = true;
+  }
   clearTimeout(jobTimer);
   try {
     state.jobs = await (await api("/api/jobs")).json();

@@ -5,7 +5,7 @@
   "services": [{
     "id": "web",
     "command": "{root}/.venv/Scripts/python.exe",
-    "arguments": ["-m", "uvicorn", "watermark_cleaner.web.app:app", "--host", "127.0.0.1", "--port", "8615", "--app-dir", "{root}/src"],
+    "arguments": ["-m", "uvicorn", "watermark_cleaner.web.app:app", "--host", "127.0.0.1", "--port", "8615", "--no-proxy-headers", "--app-dir", "{root}/src"],
     "port": 8615,
     "url": "http://127.0.0.1:8615/",
     "marker": "Fremover",
