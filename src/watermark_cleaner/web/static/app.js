@@ -326,6 +326,12 @@ function engineLabel(engine) {
   return MESSAGES.en[modeKey] ? t(modeKey) : engine.label;
 }
 
+// Product guidance is shared by local and hosted implementations of each mode.
+function engineDescription(engine) {
+  const key = `engine.description.${engine.name.replace(/^modal_/, "")}`;
+  return MESSAGES.en[key] ? t(key) : engine.description;
+}
+
 function renderEngines() {
   const box = $("engine-switch");
   const kind = engineKind();
@@ -339,7 +345,7 @@ function renderEngines() {
   box.innerHTML = "";
   for (const e of engines) {
     const label = document.createElement("label");
-    label.title = e.unavailable ? t("engine.unavailable", { reason: e.unavailable }) : e.description;
+    label.title = e.unavailable ? t("engine.unavailable", { reason: e.unavailable }) : engineDescription(e);
     label.innerHTML = `<input type="radio" name="engine" value="${e.name}"><span></span>`;
     label.querySelector("span").textContent = engineLabel(e);
     const input = label.querySelector("input");
@@ -357,7 +363,7 @@ function renderEngineNote() {
   const missing = t("engine.missing");
   const label = e ? engineLabel(e) : "";
   const engineName = e ? ` ${label} ` : t("engine.fallback");
-  let note = e ? t("engine.note", { label, description: e.description }) : missing;
+  let note = e ? t("engine.note", { label, description: engineDescription(e) }) : missing;
   let run = e ? t("engine.run.video", { label }) : missing;
   if (media === "image") {
     run = e ? t("engine.run.image", { label }) : missing;
