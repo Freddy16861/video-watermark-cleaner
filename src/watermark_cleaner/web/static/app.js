@@ -158,8 +158,9 @@ async function loadStatus() {
     return;
   }
   const s = state.status;
-  el.textContent = s.gpu ? t("status.gpu", { gpu: s.gpu.replace(/^NVIDIA GeForce /, "") }) : t("status.nogpu");
-  el.className = "service-status " + (s.gpu ? "online" : "warn");
+  const cloudGpu = (s.engines || []).some((engine) => engine.name.startsWith("modal_") && !engine.unavailable);
+  el.textContent = cloudGpu ? t("status.cloudgpu") : s.gpu ? t("status.gpu", { gpu: s.gpu.replace(/^NVIDIA GeForce /, "") }) : t("status.nogpu");
+  el.className = "service-status " + (cloudGpu || s.gpu ? "online" : "warn");
   renderEngines();
 }
 

@@ -39,7 +39,7 @@ MiniMax 是生成式模型，会“重画”出合理但不完全相同的内容
 
 ## 一键启动（推荐）
 
-本机部署、公网域名、Cloudflare 共用隧道、Modal GPU 配置及排障步骤见[本机部署说明](DEPLOYMENT_LOCAL.md)。
+当前 Oracle VPS + Modal 公网部署见 [VPS 部署说明](DEPLOYMENT_ORACLE.md)。原 Windows 主机、公网域名及共用隧道记录见[本机部署说明](DEPLOYMENT_LOCAL.md)。
 
 双击项目根目录的：
 

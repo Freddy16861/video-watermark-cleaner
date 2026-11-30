@@ -1,0 +1,21 @@
+[Unit]
+Description=FreMover public web service with Modal GPU
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/ubuntu/fremover-79b42f3
+Environment=WMC_HOME=/home/ubuntu/fremover-79b42f3
+Environment=WMC_PUBLIC_HOST=fremover.freclcly.cn
+Environment=WMC_MODAL_APP=fremover-gpu
+Environment=MODAL_PROFILE=oracle-vps
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/home/ubuntu/fremover-79b42f3/.venv/bin/python -m uvicorn watermark_cleaner.web.app:app --host 127.0.0.1 --port 8615 --no-proxy-headers
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target
