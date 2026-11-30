@@ -124,7 +124,7 @@ Set-Content -LiteralPath .local-server/modal-app.txt -Value fremover-gpu -Encodi
 当前代码在 `WMC_PUBLIC_HOST` 非空时：
 
 - 启用公网访客会话、文件归属校验和每日试用额度。
-- 访客 Cookie 和 IP 分别每天限制 3 次，任一达到上限便停止提交；同一公网 IP 共享 IP 额度，按部署机器本地日期重置。
+- 访客 Cookie 和 IP 分别每天限制 5 次，任一达到上限便停止提交；同一公网 IP 共享 IP 额度，按部署机器本地日期重置。
 - 限制上传大小为 95,000,000 字节，另有请求体大小校验。
 - 仅公开 `opencv`、`modal_propainter`、`modal_minimax` 引擎。
 - 使用手动矩形选区；关闭公网 SAM 移动跟踪与云端 AI 检测入口。

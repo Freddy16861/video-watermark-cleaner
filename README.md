@@ -131,7 +131,7 @@ ProPainter、MiniMax-Remover 体积大、许可证只允许非商业使用，所
 
 ## Modal GPU
 
-公网试用额度可通过 `WMC_TRIAL_QUOTA=1` 启用。它按访客 Cookie 和 IP 各限制每天 3 次，两者任一达到上限就暂停提交。同一公网 IP 下的访客共享 IP 额度。额度按部署机器的本地日期重置，并保存在 `.local-server/trial-quota.db`。浏览器通过 HTTPS 接收访客 Cookie。
+公网试用额度可通过 `WMC_TRIAL_QUOTA=1` 启用。它按访客 Cookie 和 IP 各限制每天 5 次，两者任一达到上限就暂停提交。同一公网 IP 下的访客共享 IP 额度。额度按部署机器的本地日期重置，并保存在 `.local-server/trial-quota.db`。浏览器通过 HTTPS 接收访客 Cookie。
 
 启用时，源站应监听回环地址并通过 Cloudflare Tunnel 接收公网流量，Uvicorn 使用 `--no-proxy-headers`，确保应用只接受本机隧道提供的 `CF-Connecting-IP`。试用额度只是提交限制，公开路由前还需要配置访客文件隔离和上传限制。
 

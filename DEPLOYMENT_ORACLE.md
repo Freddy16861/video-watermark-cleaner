@@ -19,7 +19,7 @@
 - Oracle VPS `YOUR_SERVER_IP`：Ubuntu ARM64，4 OCPU、24 GB RAM；承担网页、上传、解码、遮罩、编码、音轨、成品存储和下载。
 - Cloudflare DNS：A 记录 `fremover` 指向 VPS 公网 IP，DNS only。不使用 Tunnel，也不依赖原惠普电脑或 Pulse_Radar。
 - Modal：复用 2026-11-13 已部署的 `fremover-gpu`，本次没有重新发布云端模型。
-- 公网模式：手动框选；OpenCV、Modal ProPainter、Modal MiniMax；每日 Cookie / IP 各限制 3 次。
+- 公网模式：手动框选；OpenCV、Modal ProPainter、Modal MiniMax；每日 Cookie / IP 各限制 5 次（当前源码；11 月 29 日初次部署时为 3 次，更新上线后生效）。
 - 原 Windows 主机的部署说明保留在 `DEPLOYMENT_LOCAL.md`，其中路径和共用 Tunnel 不适用于当前 VPS。
 
 ## 路径与配置

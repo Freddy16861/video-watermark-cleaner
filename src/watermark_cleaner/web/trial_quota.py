@@ -10,7 +10,7 @@ from uuid import uuid4
 from fastapi import HTTPException
 
 COOKIE = "fremover_visitor"
-DAILY_LIMIT = 3
+DAILY_LIMIT = 5
 
 
 def identify(request):
