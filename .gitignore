@@ -52,3 +52,6 @@ src/watermark_cleaner/_edition.py
 
 # Staging folder of component package imports
 .import-tmp/
+
+# Real VPS host and SSH key name stay local (template: deploy/oracle/windows/vps.example.json)
+vps.json

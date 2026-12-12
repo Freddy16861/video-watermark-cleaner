@@ -8,10 +8,13 @@ $connectionRoot = Split-Path -Parent $projectRoot
 $runtimeRoot = Join-Path $projectRoot '.local-server'
 New-Item -ItemType Directory -Force $runtimeRoot | Out-Null
 $logFile = Join-Path $runtimeRoot 'vps-update.log'
+$vpsFile = Join-Path $connectionRoot 'vps.json'
+if (-not (Test-Path -LiteralPath $vpsFile -PathType Leaf)) { throw "缺少 $vpsFile：请按 deploy/oracle/windows/vps.example.json 填写 host 和 keyFile" }
+$vps = Get-Content -LiteralPath $vpsFile -Raw -Encoding UTF8 | ConvertFrom-Json
 $sshArguments = @('-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
     '-o', 'ConnectTimeout=15', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3',
     '-o', "UserKnownHostsFile=$(Join-Path $connectionRoot 'oracle-known-hosts')",
-    '-i', (Join-Path $connectionRoot 'your-ssh-key.key'), 'ubuntu@YOUR_SERVER_IP')
+    '-i', (Join-Path $connectionRoot $vps.keyFile), $vps.host)
 function Invoke-Vps([string]$Command) {
     $previousPreference = $ErrorActionPreference
     try {
@@ -25,7 +28,7 @@ function Invoke-Vps([string]$Command) {
     return $value
 }
 try {
-    foreach ($name in @('oracle-known-hosts', 'your-ssh-key.key')) {
+    foreach ($name in @('oracle-known-hosts', $vps.keyFile)) {
         if (-not (Test-Path -LiteralPath (Join-Path $connectionRoot $name))) { throw "缺少连接文件：$name" }
     }
     if ($Action -eq 'Check') {

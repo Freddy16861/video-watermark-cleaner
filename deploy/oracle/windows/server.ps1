@@ -11,7 +11,10 @@ New-Item -ItemType Directory -Force $runtimeRoot | Out-Null
 $logFile = Join-Path $runtimeRoot 'vps-control.log'
 try {
     $connectionRoot = Split-Path -Parent $projectRoot
-    $keyFile = Join-Path $connectionRoot 'your-ssh-key.key'
+    $vpsFile = Join-Path $connectionRoot 'vps.json'
+    if (-not (Test-Path -LiteralPath $vpsFile -PathType Leaf)) { throw "缺少 $vpsFile：请按 deploy/oracle/windows/vps.example.json 填写 host 和 keyFile" }
+    $vps = Get-Content -LiteralPath $vpsFile -Raw -Encoding UTF8 | ConvertFrom-Json
+    $keyFile = Join-Path $connectionRoot $vps.keyFile
     $hostFile = Join-Path $connectionRoot 'oracle-known-hosts'
     foreach ($required in @($keyFile, $hostFile)) {
         if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
@@ -21,7 +24,7 @@ try {
     $ssh = (Get-Command ssh.exe -ErrorAction Stop).Source
     $sshArguments = @('-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
         '-o', 'ConnectTimeout=15', '-o', "UserKnownHostsFile=$hostFile", '-i', $keyFile,
-        'ubuntu@YOUR_SERVER_IP')
+        $vps.host)
     $identityCheck = 'exec 2>&1; set -eu; exec 9>/home/ubuntu/fremover/update.lock; flock -n 9 || { echo "更新正在进行，请稍后再启动或停止" >&2; exit 43; }; actual=$(systemctl --user show fremover.service -p WorkingDirectory --value); case "$actual" in /home/ubuntu/fremover-79b42f3|/home/ubuntu/fremover/current) ;; *) echo "服务目录与本项目记录不符，已停止操作" >&2; exit 42 ;; esac; '
     if ($Action -eq 'Start') {
         $remote = $identityCheck + 'sudo -n nginx -t; sudo -n systemctl start nginx; systemctl --user start fremover.service; ready=0; for i in $(seq 1 30); do if curl -fsS --max-time 2 http://127.0.0.1:8615/api/status > /dev/null; then ready=1; break; fi; sleep 1; done; test "$ready" = 1; curl -fsS --max-time 10 --resolve fremover.freclcly.cn:443:127.0.0.1 https://fremover.freclcly.cn/api/status > /dev/null; echo "VPS FreMover 已就绪"'

@@ -1,0 +1,5 @@
+{
+  "host": "ubuntu@YOUR_SERVER_IP",
+  "keyFile": "your-ssh-key.key",
+  "note": "复制为 vps.json，放在 server.ps1 和 update.ps1 读取的连接目录里，填写真实值；vps.json 不会提交。"
+}
